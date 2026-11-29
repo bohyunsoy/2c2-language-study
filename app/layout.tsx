@@ -5,7 +5,10 @@ export const metadata: Metadata = {
   description: "공부는 제대로, 시작은 가볍게.",
   manifest: "/manifest.webmanifest",
 };
-export const viewport: Viewport = { themeColor: "#fafaf8" };
+export const viewport: Viewport = {
+  themeColor: "#fafaf8",
+  viewportFit: "cover",
+};
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ko">

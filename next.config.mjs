@@ -1,2 +1,6 @@
 import { fileURLToPath } from "node:url";
-export default { output: "export", turbopack: { root: fileURLToPath(new URL("..", import.meta.url)) } };
+const config = {
+  output: "export",
+  turbopack: { root: fileURLToPath(new URL("..", import.meta.url)) },
+};
+export default config;
