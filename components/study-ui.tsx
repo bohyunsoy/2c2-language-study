@@ -151,17 +151,13 @@ export function EnvironmentSelector({
 export function LearningRecommendationCard({
   item,
   onStart,
+  onPersonal,
   onAlternative,
   onExplore,
 }: {
-  item: {
-    title: string;
-    minutes: number;
-    skill: string;
-    project: string;
-    reason: string;
-  } | null;
+  item: { skill: string; minutes: number } | null;
   onStart: () => void;
+  onPersonal: () => void;
   onAlternative: () => void;
   onExplore: () => void;
 }) {
@@ -172,16 +168,22 @@ export function LearningRecommendationCard({
       </div>
       {item ? (
         <>
-          <div className="recommend-copy" key={item.title} aria-live="polite">
-            <h2>{item.title}</h2>
-            <p className="meta">
-              {item.minutes}분 · {item.skill} · {item.project}
-            </p>
-            <p>{item.reason}</p>
+          <div className="recommend-copy" key={item.skill} aria-live="polite">
+            <h2>{item.skill}</h2>
+            <p className="meta">{item.minutes}분</p>
           </div>
-          <Button className="full-button" onClick={onStart}>
-            지금 공부하기
-          </Button>
+          <div className="study-methods">
+            <Button className="full-button" onClick={onStart}>
+              AI 생성 학습
+            </Button>
+            <Button
+              className="full-button"
+              variant="outline"
+              onClick={onPersonal}
+            >
+              개인자료 학습
+            </Button>
+          </div>
           <Button
             className="alternative"
             variant="ghost"

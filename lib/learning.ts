@@ -62,6 +62,16 @@ export type Session = {
   skill: Skill;
   minutes: number;
   date: string;
+  seconds?: number;
+};
+export type PersonalStudy = {
+  id: string;
+  projectId: string;
+  title: string;
+  lang: Lang;
+  skill: Skill;
+  elapsedMs: number;
+  startedAt: number | null;
 };
 export type Word = {
   id: string;
@@ -85,6 +95,11 @@ export type Slot = {
 };
 export type State = {
   profile: Profile;
+  studyLanguages?: Lang[];
+  languageSettings?: Partial<
+    Record<Lang, { profile: Profile; aiPlan?: State["aiPlan"] }>
+  >;
+  personalStudy?: PersonalStudy;
   active: string[];
   custom: Project[];
   saved: string[];
@@ -744,5 +759,26 @@ export function complete(
     words: [...state.words, ...words],
     paused: state.paused === chunk.id ? undefined : state.paused,
     positions: { ...state.positions, [chunk.id]: chunk.activities.length },
+  };
+}
+
+export function personalElapsed(study: PersonalStudy, now: number) {
+  return (
+    study.elapsedMs +
+    (study.startedAt === null ? 0 : Math.max(0, now - study.startedAt))
+  );
+}
+
+export function switchStudyLanguage(state: State, lang: Lang): State {
+  if (state.profile.lang === lang) return state;
+  const saved = state.languageSettings?.[lang];
+  return {
+    ...state,
+    profile: saved?.profile ?? { ...state.profile, lang },
+    aiPlan: saved?.aiPlan,
+    languageSettings: {
+      ...state.languageSettings,
+      [state.profile.lang]: { profile: state.profile, aiPlan: state.aiPlan },
+    },
   };
 }

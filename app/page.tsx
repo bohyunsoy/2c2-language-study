@@ -55,6 +55,8 @@ import {
   methods,
   patterns,
   projectProgress,
+  personalElapsed,
+  switchStudyLanguage,
   projectsFor,
   recommend,
   replan,
@@ -70,6 +72,8 @@ import type {
   Lang,
   Word,
   Slot,
+  Skill,
+  Session,
 } from "../lib/learning";
 
 const nav = [
@@ -92,6 +96,7 @@ const titles: Record<string, string> = Object.fromEntries(
     ["auth", "로그인 및 회원가입"],
     ["onboarding", "학습 계획 설정"],
     ["learn", "학습"],
+    ["personal", "개인자료 학습"],
     ["finish", "학습 완료"],
     ["project", "학습 프로젝트"],
     ["upload", "나의 자료 추가"],
@@ -113,6 +118,10 @@ const languageLabels = {
   es: "ESPAÑOL",
 };
 const timestamp = () => Date.now();
+const sessionMinutes = (session: Session) =>
+  session.seconds === undefined ? session.minutes : session.seconds / 60;
+const displayMinutes = (value: number) =>
+  new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 }).format(value);
 const dateKey = (date: string | number | Date) =>
   new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(
     new Date(date),
@@ -169,6 +178,10 @@ export default function App() {
   const [speed, setSpeed] = useState(1);
   const [repeat, setRepeat] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [languageDraft, setLanguageDraft] = useState<Lang[]>([]);
+  const [personalSkill, setPersonalSkill] = useState<Skill | null>(null);
+  const [personalResult, setPersonalResult] = useState<number | null>(null);
+  const [timerNow, setTimerNow] = useState(0);
   const [profile, setProfile] = useState<Profile>(defaultProfile);
   const [step, setStep] = useState(0);
   const [diagnose, setDiagnose] = useState(false);
@@ -336,9 +349,32 @@ export default function App() {
   const activeProjects = all.filter(
     (p) => state.active.includes(p.id) || p.id === primary?.id,
   );
+  const selectedLanguages = state.studyLanguages ?? [state.profile.lang];
+  const personalStudy = state.personalStudy;
+  const running = personalStudy?.startedAt != null;
+  useEffect(() => {
+    if (page !== "personal" || !running) return;
+    const timer = setInterval(() => setTimerNow(timestamp()), 250);
+    return () => clearInterval(timer);
+  }, [page, running]);
+  const personalSeconds = personalStudy
+    ? Math.floor(personalElapsed(personalStudy, timerNow || now) / 1000)
+    : 0;
+  const personalProject = state.custom.find(
+    (p) => p.id === personalStudy?.projectId,
+  );
+  const formatDuration = (seconds: number) =>
+    Math.floor(seconds / 60)
+      .toString()
+      .padStart(2, "0") +
+    ":" +
+    (seconds % 60).toString().padStart(2, "0");
+  const personalMaterials = state.custom.filter(
+    (p) => p.lang === state.profile.lang,
+  );
   const sessions = state.completed;
   const today = sessions.filter((s) => dateKey(s.date) === dateKey(now));
-  const todayMinutes = today.reduce((a, s) => a + s.minutes, 0);
+  const todayMinutes = today.reduce((a, s) => a + sessionMinutes(s), 0);
   const week = Array.from({ length: 7 }, (_, i) => {
     const day = new Date(now - (6 - i) * 86400000);
     const entries = sessions.filter((s) => dateKey(s.date) === dateKey(day));
@@ -348,15 +384,16 @@ export default function App() {
         weekday: "short",
         timeZone: "Asia/Seoul",
       }).format(day),
-      minutes: entries.reduce((n, s) => n + s.minutes, 0),
+      minutes: entries.reduce((n, s) => n + sessionMinutes(s), 0),
       entries,
     };
   });
   const weekMinutes = week.reduce((n, d) => n + d.minutes, 0);
   const due = state.words.filter(
     (w) =>
+      all.some((p) => w.id.startsWith(p.id)) &&
       Date.parse(w.due) <=
-      Math.max(now, ...state.words.map((w) => Date.parse(w.added))),
+        Math.max(now, ...state.words.map((w) => Date.parse(w.added))),
   );
   const candidates = recommend(state, minutes, state.environment);
   const reviewFirst =
@@ -706,6 +743,7 @@ export default function App() {
     setProfile(
       fresh ? { ...defaultProfile, goals: [], topics: [] } : state.profile,
     );
+    setLanguageDraft(fresh ? [defaultProfile.lang] : selectedLanguages);
     setStep(startingStep);
     setDiagnostic([]);
     setDiagnose(false);
@@ -735,6 +773,14 @@ export default function App() {
           {
             ...s,
             profile,
+            studyLanguages: languageDraft,
+            languageSettings:
+              s.profile.lang !== profile.lang
+                ? {
+                    ...s.languageSettings,
+                    [s.profile.lang]: { profile: s.profile, aiPlan: s.aiPlan },
+                  }
+                : s.languageSettings,
             environment: profile.environment,
             aiPlan: output ?? undefined,
             active: s.active.some((id) =>
@@ -977,32 +1023,96 @@ export default function App() {
     setMessage("복습 결과에 맞춰 다음 복습 시간을 정했어요.");
   };
   const rec = reviewFirst
-    ? {
-        title: "기억할 표현 복습하기",
-        skill: "어휘",
-        minutes: 3,
-        project: "나의 단어장",
-        description: "복습할 때가 된 표현을 떠올려 보세요.",
-        reason: "기억이 흐려질 때 다시 떠올리면 더 오래 남아요.",
-      }
+    ? { skill: "어휘" as const, minutes: 3 }
     : chosen
-      ? {
-          title: chosen.chunk.title,
-          skill: chosen.chunk.skill,
-          minutes: chosen.chunk.minutes,
-          project: chosen.project.title,
-          description:
-            chosen.chunk.id === "economy-v"
-              ? "프랑스 경제 뉴스의 내용을 이해하는 데 필요한 핵심 단어를 익혀요."
-              : chosen.project.goal + ".",
-          reason:
-            state.paused === chosen.chunk.id
-              ? "지난번에 멈춘 활동부터 이어서 할 수 있어요."
-              : chosen.chunk.requires.length
-                ? "앞서 익힌 표현을 원문에서 활용해 볼 차례예요."
-                : `지금 가진 ${minutes}분, 현재 환경에서 바로 시작할 수 있어요.`,
-        }
+      ? { skill: chosen.chunk.skill, minutes: chosen.chunk.minutes }
       : null;
+
+  function startPersonal(project: Project) {
+    if (!personalSkill || personalStudy) return;
+    const time = timestamp();
+    setTimerNow(time);
+    setState((s) => ({
+      ...s,
+      personalStudy: {
+        id: crypto.randomUUID(),
+        projectId: project.id,
+        title: project.title,
+        lang: project.lang,
+        skill: personalSkill,
+        elapsedMs: 0,
+        startedAt: time,
+      },
+    }));
+  }
+
+  function togglePersonalTimer() {
+    const time = timestamp();
+    setTimerNow(time);
+    setState((s) => {
+      const study = s.personalStudy;
+      if (!study) return s;
+      return {
+        ...s,
+        personalStudy: {
+          ...study,
+          elapsedMs: personalElapsed(study, time),
+          startedAt: study.startedAt === null ? time : null,
+        },
+      };
+    });
+  }
+
+  function finishPersonal() {
+    if (!personalStudy) return;
+    const time = timestamp();
+    const seconds = Math.floor(personalElapsed(personalStudy, time) / 1000);
+    setPersonalResult(seconds);
+    setState((s) => {
+      if (s.personalStudy?.id !== personalStudy.id) return s;
+      return event(
+        {
+          ...s,
+          personalStudy: undefined,
+          completed: [
+            ...s.completed,
+            {
+              id: personalStudy.id,
+              projectId: personalStudy.projectId,
+              title: personalStudy.title,
+              skill: personalStudy.skill,
+              minutes: Math.round(seconds / 60),
+              seconds,
+              date: new Date(time).toISOString(),
+            },
+          ],
+        },
+        "personal_study_completed",
+        { skill: personalStudy.skill, seconds },
+      );
+    });
+  }
+
+  function saveTextbook(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const title = String(
+      new FormData(event.currentTarget).get("textbook") ?? "",
+    ).trim();
+    if (!title) return;
+    const project = buildProject(
+      crypto.randomUUID(),
+      title,
+      "나의 자료",
+      "교재",
+      lang,
+      state.profile.level,
+      "",
+      "내 교재",
+    );
+    setState((s) => ({ ...s, custom: [...s.custom, project] }));
+    openProject(project.id);
+  }
+
   const resume = all
     .flatMap((project) => project.chunks.map((chunk) => ({ project, chunk })))
     .find((c) => c.chunk.id === state.paused);
@@ -1159,14 +1269,39 @@ export default function App() {
             <p className="meta language-kicker">
               {languageLabels[lang]} · {state.profile.level}
             </p>
-            <h1>{greeting[lang]}</h1>
+            <div className="between home-language">
+              <h1>{greeting[lang]}</h1>
+              <label className="sr-only" htmlFor="home-language">
+                학습 언어 전환
+              </label>
+              <select
+                id="home-language"
+                value={lang}
+                onChange={(e) => {
+                  setState((s) =>
+                    switchStudyLanguage(s, e.target.value as Lang),
+                  );
+                  setLibraryLang(null);
+                  setAlt(0);
+                }}
+              >
+                {selectedLanguages.map((language) => (
+                  <option key={language} value={language}>
+                    {languages[language]}
+                  </option>
+                ))}
+              </select>
+              <Button variant="ghost" onClick={() => beginOnboarding()}>
+                언어 관리
+              </Button>
+            </div>
             <p>오늘도 조금씩 {languages[lang]}에 가까워져요.</p>
           </section>
           <section className="today">
             <div className="between">
               <span>오늘의 누적 학습</span>
               <strong>
-                {todayMinutes} / {state.profile.daily}분
+                {displayMinutes(todayMinutes)} / {state.profile.daily}분
               </strong>
             </div>
             <ProgressBar
@@ -1228,14 +1363,33 @@ export default function App() {
                 go("words");
               } else if (chosen) start(chosen, true);
             }}
+            onPersonal={() => {
+              if (!rec) return;
+              setPersonalResult(null);
+              setPersonalSkill(rec.skill);
+              setTimerNow(timestamp());
+              go("personal");
+            }}
             onAlternative={() => {
               setAlt(alt + 1);
-              if (rec) log("recommendation_skipped", rec.title);
+              if (rec) log("recommendation_skipped", rec.skill);
             }}
             onExplore={() => go("library")}
           />
           <section className="home-extras">
             <h2>나의 학습</h2>
+            {personalStudy && (
+              <SettingsRow
+                icon={Play}
+                title="개인자료 타이머 열기"
+                value={personalStudy.title}
+                onClick={() => {
+                  setPersonalResult(null);
+                  setTimerNow(timestamp());
+                  go("personal");
+                }}
+              />
+            )}
             {resume && (
               <SettingsRow
                 icon={Play}
@@ -1390,7 +1544,7 @@ export default function App() {
               "나의 학습 계획을 확인하세요",
             ][step],
             [
-              "원하는 언어를 하나 고르세요.",
+              "학습할 언어를 한 개 이상 고르세요.",
               "잘 모르겠다면 짧은 진단을 시작하세요.",
               "여러 목표를 선택할 수 있어요.",
               "관심 있는 주제를 골라 주세요.",
@@ -1400,13 +1554,26 @@ export default function App() {
             ][step],
           )}
           {step === 0 &&
-            chips(Object.values(languages), [languages[profile.lang]], (v) =>
-              setProfile({
-                ...profile,
-                lang: (Object.keys(languages) as Lang[]).find(
-                  (k) => languages[k] === v,
-                )!,
-              }),
+            chips(
+              Object.values(languages),
+              languageDraft.map((lang) => languages[lang]),
+              (value) => {
+                const language = (Object.keys(languages) as Lang[]).find(
+                  (key) => languages[key] === value,
+                );
+                if (!language) return;
+                const next = languageDraft.includes(language)
+                  ? languageDraft.filter((key) => key !== language)
+                  : [...languageDraft, language];
+                setLanguageDraft(next);
+                if (next.length && !next.includes(profile.lang))
+                  setProfile(
+                    state.languageSettings?.[next[0]]?.profile ?? {
+                      ...profile,
+                      lang: next[0],
+                    },
+                  );
+              },
             )}
           {step === 1 && (
             <>
@@ -1614,7 +1781,11 @@ export default function App() {
               이전
             </Button>
             <Button
-              disabled={busy || (step === 1 && diagnose)}
+              disabled={
+                busy ||
+                (step === 0 && !languageDraft.length) ||
+                (step === 1 && diagnose)
+              }
               onClick={() => (step < 6 ? setStep(step + 1) : void savePlan())}
             >
               {step === 6 ? (busy ? "계획 생성 중…" : "커리큘럼 생성") : "다음"}
@@ -2189,7 +2360,7 @@ export default function App() {
             <div className="between">
               <span>오늘의 누적 학습 시간</span>
               <strong>
-                {todayMinutes} / {state.profile.daily}분
+                {displayMinutes(todayMinutes)} / {state.profile.daily}분
               </strong>
             </div>
             <ProgressBar
@@ -2414,6 +2585,73 @@ export default function App() {
           )}
         </>
       )}
+      {page === "personal" && (
+        <section className="stack personal-session">
+          {heading(
+            "개인자료 학습",
+            personalStudy
+              ? languages[personalStudy.lang] + " · " + personalStudy.skill
+              : (personalSkill ?? "학습 시간을 기록해요."),
+          )}
+          {personalStudy ? (
+            <>
+              <div className="soft personal-clock">
+                <h2>{personalStudy.title}</h2>
+                <output aria-live="off" aria-label="학습 시간">
+                  {formatDuration(personalSeconds)}
+                </output>
+                <p>{running ? "학습 시간 측정 중" : "일시정지 중"}</p>
+              </div>
+              {personalProject?.url && (
+                <a href={personalProject.url} target="_blank" rel="noreferrer">
+                  내 자료 원문 열기
+                </a>
+              )}
+              <div className="study-methods">
+                <Button variant="outline" onClick={togglePersonalTimer}>
+                  {running ? "잠시 멈추기" : "계속하기"}
+                </Button>
+                <Button onClick={finishPersonal}>학습종료</Button>
+              </div>
+            </>
+          ) : personalResult !== null ? (
+            <>
+              <p className="soft" role="status">
+                학습 시간 {formatDuration(personalResult)}을 성장 기록에
+                저장했어요.
+              </p>
+              <Button onClick={() => go("growth")}>성장 기록 보기</Button>
+              <Button variant="ghost" onClick={() => go("home")}>
+                홈으로 돌아가기
+              </Button>
+            </>
+          ) : personalSkill ? (
+            <>
+              <h2>어떤 자료로 공부할까요?</h2>
+              {personalMaterials.map((project) => (
+                <Button
+                  className="personal-material"
+                  key={project.id}
+                  variant="outline"
+                  onClick={() => startPersonal(project)}
+                >
+                  {project.title}
+                </Button>
+              ))}
+              {!personalMaterials.length && (
+                <p className="soft">현재 학습 언어로 추가한 자료가 없어요.</p>
+              )}
+              <Button variant="ghost" onClick={() => go("upload")}>
+                나의 자료 추가
+              </Button>
+            </>
+          ) : (
+            <Button onClick={() => go("home")}>
+              홈에서 학습 영역 추천받기
+            </Button>
+          )}
+        </section>
+      )}
       {page === "upload" && (
         <section className="card narrow">
           {heading(
@@ -2425,6 +2663,7 @@ export default function App() {
               [ExternalLink, "뉴스 URL", "링크 입력"],
               [BookOpen, "텍스트", "텍스트 붙여넣기"],
               [Upload, "파일", "파일 업로드"],
+              [BookOpen, "교재", "내 교재 입력"],
             ].map(([Icon, value, label]) => {
               const ModeIcon = Icon as typeof Upload;
               return (
@@ -2442,105 +2681,118 @@ export default function App() {
               );
             })}
           </div>
-          {mode.includes("URL") &&
-            chips(["뉴스 URL", "유튜브 URL"], [mode], setMode)}
-          {busy && (
-            <p className="notice" role="status">
-              <Sparkles size={17} /> 자료를 작은 학습 단위로 나누고 있어요.
-            </p>
-          )}
-          <div className="stack">
-            <label>
-              자료 제목
-              <input
-                value={materialTitle}
-                onChange={(e) => setMaterialTitle(e.target.value)}
-                placeholder="선택 입력"
-              />
-            </label>
-            {mode.includes("URL") && (
+          {mode === "교재" ? (
+            <form className="stack" onSubmit={saveTextbook}>
               <label>
-                출처 URL
-                <input
-                  type="url"
-                  value={sourceUrl}
-                  onChange={(e) => setSourceUrl(e.target.value)}
-                  placeholder="https://…"
-                />
-                <small>
-                  본문이나 자막을 아래에 붙여 넣으면 원문 링크도 함께 보관해요.
-                </small>
+                교재 이름
+                <input name="textbook" required maxLength={140} />
               </label>
-            )}
-            {mode === "파일" && (
-              <label className="upload">
-                <Upload size={22} /> PDF, TXT, SRT, VTT, 오디오 파일
-                <input
-                  type="file"
-                  accept=".pdf,.txt,.srt,.vtt,.mp3,.m4a,.wav,.webm,.mp4"
-                  onChange={(e) => void readFile(e.target.files?.[0])}
-                />
-              </label>
-            )}
-            <label>
-              본문 또는 자막
-              <textarea
-                rows={8}
-                maxLength={16000}
-                value={material}
-                placeholder="학습에 사용할 수 있는 원문을 붙여 넣으세요."
-                onChange={(e) => setMaterial(e.target.value)}
-              />
-            </label>
-            <div className="button-row">
-              <Button disabled={busy} onClick={() => void analyze()}>
-                <Sparkles size={17} />
-                {busy ? "자료 처리 중…" : "자료 분석 및 학습 나누기"}
-              </Button>
-              {mode.includes("URL") && (
-                <Button
-                  variant="outline"
-                  disabled={!sourceUrl.trim()}
-                  onClick={() => {
-                    try {
-                      const url = new URL(sourceUrl);
-                      if (!["http:", "https:"].includes(url.protocol))
-                        throw Error();
-                      const p = buildProject(
-                        crypto.randomUUID(),
-                        materialTitle || url.hostname,
-                        "나의 자료",
-                        "나의 자료",
-                        lang,
-                        state.profile.level,
-                        "",
-                        "사용자가 제공한 링크",
-                        url.href,
-                      );
-                      setState((s) =>
-                        event(
-                          {
-                            ...s,
-                            custom: [...s.custom, p],
-                            active: [...s.active, p.id],
-                          },
-                          "custom_content_uploaded",
-                          { type: "link" },
-                        ),
-                      );
-                      openProject(p.id);
-                    } catch {
-                      setMessage(
-                        "올바른 http 또는 https 주소를 입력해 주세요.",
-                      );
-                    }
-                  }}
-                >
-                  링크만 저장
-                </Button>
+              <Button type="submit">내 교재 저장</Button>
+            </form>
+          ) : (
+            <>
+              {mode.includes("URL") &&
+                chips(["뉴스 URL", "유튜브 URL"], [mode], setMode)}
+              {busy && (
+                <p className="notice" role="status">
+                  <Sparkles size={17} /> 자료를 작은 학습 단위로 나누고 있어요.
+                </p>
               )}
-            </div>
-          </div>
+              <div className="stack">
+                <label>
+                  자료 제목
+                  <input
+                    value={materialTitle}
+                    onChange={(e) => setMaterialTitle(e.target.value)}
+                    placeholder="선택 입력"
+                  />
+                </label>
+                {mode.includes("URL") && (
+                  <label>
+                    출처 URL
+                    <input
+                      type="url"
+                      value={sourceUrl}
+                      onChange={(e) => setSourceUrl(e.target.value)}
+                      placeholder="https://…"
+                    />
+                    <small>
+                      본문이나 자막을 아래에 붙여 넣으면 원문 링크도 함께
+                      보관해요.
+                    </small>
+                  </label>
+                )}
+                {mode === "파일" && (
+                  <label className="upload">
+                    <Upload size={22} /> PDF, TXT, SRT, VTT, 오디오 파일
+                    <input
+                      type="file"
+                      accept=".pdf,.txt,.srt,.vtt,.mp3,.m4a,.wav,.webm,.mp4"
+                      onChange={(e) => void readFile(e.target.files?.[0])}
+                    />
+                  </label>
+                )}
+                <label>
+                  본문 또는 자막
+                  <textarea
+                    rows={8}
+                    maxLength={16000}
+                    value={material}
+                    placeholder="학습에 사용할 수 있는 원문을 붙여 넣으세요."
+                    onChange={(e) => setMaterial(e.target.value)}
+                  />
+                </label>
+                <div className="button-row">
+                  <Button disabled={busy} onClick={() => void analyze()}>
+                    <Sparkles size={17} />
+                    {busy ? "자료 처리 중…" : "자료 분석 및 학습 나누기"}
+                  </Button>
+                  {mode.includes("URL") && (
+                    <Button
+                      variant="outline"
+                      disabled={!sourceUrl.trim()}
+                      onClick={() => {
+                        try {
+                          const url = new URL(sourceUrl);
+                          if (!["http:", "https:"].includes(url.protocol))
+                            throw Error();
+                          const p = buildProject(
+                            crypto.randomUUID(),
+                            materialTitle || url.hostname,
+                            "나의 자료",
+                            "나의 자료",
+                            lang,
+                            state.profile.level,
+                            "",
+                            "사용자가 제공한 링크",
+                            url.href,
+                          );
+                          setState((s) =>
+                            event(
+                              {
+                                ...s,
+                                custom: [...s.custom, p],
+                                active: [...s.active, p.id],
+                              },
+                              "custom_content_uploaded",
+                              { type: "link" },
+                            ),
+                          );
+                          openProject(p.id);
+                        } catch {
+                          setMessage(
+                            "올바른 http 또는 https 주소를 입력해 주세요.",
+                          );
+                        }
+                      }}
+                    >
+                      링크만 저장
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </section>
       )}
       {page === "analysis" && analysis && (
@@ -2621,7 +2873,7 @@ export default function App() {
           {heading("나의 성장", "작은 시간이 모여 실력이 되고 있어요.")}
           <div className="stat-grid">
             {[
-              ["최근 7일", weekMinutes + "분"],
+              ["최근 7일", displayMinutes(weekMinutes) + "분"],
               ["완료한 학습", sessions.length + "개"],
               [
                 "완료 프로젝트",
@@ -2651,17 +2903,26 @@ export default function App() {
                     className="session-track"
                     aria-label={
                       day.entries.length
-                        ? day.entries.map((s) => s.minutes + "분").join(" + ")
+                        ? day.entries
+                            .map(
+                              (s) => displayMinutes(sessionMinutes(s)) + "분",
+                            )
+                            .join(" + ")
                         : "기록 없음"
                     }
                   >
                     {day.entries.map((s) => (
                       <span
                         key={s.id}
-                        title={s.title + " · " + s.minutes + "분"}
+                        title={
+                          s.title +
+                          " · " +
+                          displayMinutes(sessionMinutes(s)) +
+                          "분"
+                        }
                         style={{
                           width:
-                            (s.minutes /
+                            (sessionMinutes(s) /
                               Math.max(1, ...week.map((d) => d.minutes))) *
                               100 +
                             "%",
@@ -2669,7 +2930,7 @@ export default function App() {
                       />
                     ))}
                   </div>
-                  <strong>{day.minutes}분</strong>
+                  <strong>{displayMinutes(day.minutes)}분</strong>
                 </li>
               ))}
             </ol>
@@ -2679,7 +2940,7 @@ export default function App() {
             {skills.map((skill, i) => {
               const mins = sessions
                 .filter((s) => s.skill === skill)
-                .reduce((n, s) => n + s.minutes, 0);
+                .reduce((n, s) => n + sessionMinutes(s), 0);
               return (
                 <div key={skill} className="skill-row">
                   <span>{skill}</span>
@@ -2687,11 +2948,11 @@ export default function App() {
                     (mins /
                       Math.max(
                         1,
-                        sessions.reduce((n, s) => n + s.minutes, 0),
+                        sessions.reduce((n, s) => n + sessionMinutes(s), 0),
                       )) *
                       100,
                   )}
-                  <small>{mins}분</small>
+                  <small>{displayMinutes(mins)}분</small>
                   <label aria-label={skill + " 권장 비중"}>
                     <input
                       type="number"
@@ -2752,7 +3013,11 @@ export default function App() {
                       {s.skill} · {dateKey(s.date)}
                     </p>
                   </div>
-                  <span>{s.minutes}분</span>
+                  <span>
+                    {s.seconds === undefined
+                      ? s.minutes + "분"
+                      : formatDuration(s.seconds)}
+                  </span>
                 </div>
               ))
             ) : (

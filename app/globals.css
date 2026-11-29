@@ -1142,3 +1142,41 @@ textarea {
 .recommend-copy {
   margin-bottom: 6px;
 }
+
+.study-methods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.study-methods button {
+  width: 100%;
+}
+.home-language {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.home-language h1 {
+  margin-right: auto;
+}
+.home-language select {
+  width: auto;
+  font-size: 13px;
+}
+.home-language .quiet {
+  padding-inline: 4px;
+  font-size: 12px;
+}
+.personal-clock {
+  text-align: center;
+  padding-block: 24px;
+}
+.personal-clock output {
+  display: block;
+  font-size: 44px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.personal-material {
+  width: 100%;
+  justify-content: flex-start;
+}
