@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   manifest: "/manifest.webmanifest",
 };
 export const viewport: Viewport = {
-  themeColor: "#fafaf8",
+  themeColor: "#fafafa",
   viewportFit: "cover",
 };
 export default function Layout({ children }: { children: React.ReactNode }) {

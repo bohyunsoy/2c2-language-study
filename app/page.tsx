@@ -120,7 +120,6 @@ const titles: Record<string, string> = Object.fromEntries(
     ["analysis", "자료 분석 결과"],
   ].map(([key, value]) => [key, value]),
 );
-const flags = { fr: "🇫🇷", en: "🇬🇧", ja: "🇯🇵", es: "🇪🇸" };
 const locales = { fr: "fr-FR", en: "en-GB", ja: "ja-JP", es: "es-ES" };
 const greeting = {
   fr: "Bonjour!",
@@ -191,7 +190,6 @@ export default function App() {
   const [visible, setVisible] = useState(false);
   const [lookup, setLookup] = useState("");
   const [feedback, setFeedback] = useState("");
-  const [generating, setGenerating] = useState(false);
   const [personalBudget, setPersonalBudget] = useState(5);
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -576,60 +574,26 @@ export default function App() {
     });
     go("learn");
   }
-  async function generateStudy(item: Target) {
-    if (generating) return;
+  function startRecommendedStudy(item: Target) {
     if (state.generatedDrafts?.[item.chunk.id]) {
       start(item, true);
       return;
     }
     const plan = planStudy(state.profile, item.chunk, minutes, state.completed);
-    const profile = state.profile;
-    const exam = examBlueprint(profile);
-    const origin = location.href;
-    setGenerating(true);
-    try {
-      let generated: { activities: Activity[] } | null = null;
-      try {
-        const response = await ai("study", {
-          lang: profile.lang,
-          currentLevel: profile.level,
-          targetLevel: exam?.level,
-          exam: exam?.name,
-          examTask: exam?.tasks.find(
-            ([skill]) => skill === item.chunk.skill,
-          )?.[1],
-          practiceLevel: plan.practiceLevel,
-          difficulty: difficultyFor(plan.practiceLevel, profile.lang),
-          minutes: plan.budgetMinutes,
-          count: plan.activityCount,
-          skill: item.chunk.skill,
-          topic: item.project.topic,
-          examples: item.chunk.activities
-            .slice(0, 3)
-            .map((a) => a.text)
-            .join("\n")
-            .slice(0, 2400),
-        });
-        if (response?.activities?.length === plan.activityCount)
-          generated = response;
-      } catch {
-        /* Use local exercises when the API is unavailable. */
-      }
-      if (origin !== location.href) return;
-      const activities =
-        generated?.activities ??
-        demoActivities(profile, item.chunk, plan, item.project.level);
-      start(
-        {
-          ...item,
-          plan,
-          chunk: { ...item.chunk, minutes: plan.budgetMinutes, activities },
-        },
-        true,
-      );
-    } finally {
-      setGenerating(false);
-    }
+    const activities = demoActivities(
+      state.profile,
+      item.chunk,
+      plan,
+      item.project.level,
+    );
+    start(
+      {
+        ...item,
+        plan,
+        chunk: { ...item.chunk, minutes: plan.budgetMinutes, activities },
+      },
+      true,
+    );
   }
 
   function pause(exit: boolean) {
@@ -919,7 +883,7 @@ export default function App() {
     go("onboarding");
   }
 
-  async function savePlan() {
+  function savePlan() {
     const profiles = languageDraft.map((language) =>
       language === profile.lang
         ? profile
@@ -936,63 +900,49 @@ export default function App() {
       );
       return;
     }
-    setBusy(true);
     setMessage("");
-    try {
-      const entries = await Promise.all(
-        profiles.map(
-          async (p) =>
-            [
-              p.lang,
-              { profile: p, aiPlan: (await ai("plan", p)) ?? undefined },
-            ] as const,
-        ),
-      );
-      const settings = Object.fromEntries(entries);
-      setState((s) => {
-        const activeLanguage = languageDraft.includes(s.profile.lang)
-          ? s.profile.lang
-          : languageDraft[0];
-        const current = settings[activeLanguage];
-        const preferred = profiles.flatMap((p) => {
-          if (
-            [...catalog, ...s.custom].some(
-              (item) => item.lang === p.lang && s.active.includes(item.id),
-            )
+    const settings = Object.fromEntries(
+      profiles.map((p) => [p.lang, { profile: p }] as const),
+    );
+    setState((s) => {
+      const activeLanguage = languageDraft.includes(s.profile.lang)
+        ? s.profile.lang
+        : languageDraft[0];
+      const current = settings[activeLanguage];
+      const preferred = profiles.flatMap((p) => {
+        if (
+          [...catalog, ...s.custom].some(
+            (item) => item.lang === p.lang && s.active.includes(item.id),
           )
-            return [];
-          const project =
-            catalog.find(
-              (item) =>
-                item.lang === p.lang &&
-                (p.goals.some((g) => g.includes(item.type)) ||
-                  p.topics.includes(item.topic)),
-            ) ?? catalog.find((item) => item.lang === p.lang);
-          return project ? [project.id] : [];
-        });
-        return event(
-          {
-            ...s,
-            profile: current.profile,
-            aiPlan: current.aiPlan,
-            studyLanguages: languageDraft,
-            languageSettings: {
-              ...s.languageSettings,
-              [s.profile.lang]: { profile: s.profile, aiPlan: s.aiPlan },
-              ...settings,
-            },
-            environment: current.profile.environment,
-            active: [...s.active, ...preferred],
-          },
-          "onboarding_completed",
-        );
+        )
+          return [];
+        const project =
+          catalog.find(
+            (item) =>
+              item.lang === p.lang &&
+              (p.goals.some((g) => g.includes(item.type)) ||
+                p.topics.includes(item.topic)),
+          ) ?? catalog.find((item) => item.lang === p.lang);
+        return project ? [project.id] : [];
       });
-      go("home");
-    } catch (e) {
-      setMessage((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+      return event(
+        {
+          ...s,
+          profile: current.profile,
+          aiPlan: undefined,
+          studyLanguages: languageDraft,
+          languageSettings: {
+            ...s.languageSettings,
+            [s.profile.lang]: { profile: s.profile, aiPlan: s.aiPlan },
+            ...settings,
+          },
+          environment: current.profile.environment,
+          active: [...s.active, ...preferred],
+        },
+        "onboarding_completed",
+      );
+    });
+    go("home");
   }
 
   async function revealMeaning() {
@@ -1057,12 +1007,6 @@ export default function App() {
       const clean = material.trim().slice(0, 16000);
       const basicTitle =
         materialTitle.trim() || clean.split(/[\n.!?。]/)[0].slice(0, 45);
-      const result = await ai("analyze", {
-        text: clean,
-        level: state.profile.level,
-        lang,
-        title: basicTitle,
-      });
       const detected: Lang = /[ぁ-ゖァ-ヺ]/.test(clean)
         ? "ja"
         : /\b(les|une|avec|sont|dans|des|est)\b/i.test(clean)
@@ -1073,28 +1017,15 @@ export default function App() {
       const id = crypto.randomUUID();
       const p = buildProject(
         id,
-        result?.title || basicTitle,
+        basicTitle,
         "나의 자료",
         "나의 자료",
-        result?.language ?? detected,
-        result?.level || state.profile.level,
+        detected,
+        state.profile.level,
         clean,
         "사용자가 제공한 자료",
         validUrl,
       );
-      if (result?.chunks) {
-        p.chunks = result.chunks.map(
-          (
-            c: Omit<Chunk, "id" | "requires"> & { requires: number[] },
-            i: number,
-          ) => ({
-            ...c,
-            id: id + "-" + i,
-            requires: c.requires.filter((n) => n < i).map((n) => id + "-" + n),
-          }),
-        );
-        p.goal = result.objective;
-      }
       const translatedLines = materialTranslations
         .split("\n")
         .map((line) => line.trim());
@@ -1112,15 +1043,14 @@ export default function App() {
       );
       setAnalysis({
         project: p,
-        summary: result?.summary || clean.slice(0, 190),
+        summary: clean.slice(0, 190),
         terms:
-          result?.terms ??
           (clean.match(/[\p{L}’'-]{4,}/gu) ?? [])
             .map((w) => w.toLowerCase())
             .filter((w, i, words) => words.indexOf(w) === i)
             .slice(0, 8),
-        grammar: result?.grammar ?? [],
-        origin: result ? "OpenAI 분석" : "데모 · 원문을 활용한 규칙 기반 분해",
+        grammar: [],
+        origin: "원문 기반 자료 분류",
       });
       log("custom_content_uploaded", { characters: clean.length });
       go("analysis");
@@ -1645,16 +1575,15 @@ export default function App() {
           />
           <LearningRecommendationCard
             item={rec ? { skill: rec.skill, minutes } : null}
-            generating={generating}
             onStart={() => {
-              if (!rec || generating) return;
+              if (!rec) return;
               if (rec.target) {
-                void generateStudy(rec.target);
+                startRecommendedStudy(rec.target);
                 return;
               }
               const project = all.find((p) => due[0].id.startsWith(p.id));
               if (!project) return;
-              void generateStudy({
+              startRecommendedStudy({
                 project,
                 chunk: {
                   id: "review-" + crypto.randomUUID(),
@@ -2104,7 +2033,7 @@ export default function App() {
           {step === 6 && (
             <div className="soft stack">
               <strong>
-                {flags[profile.lang]} {languages[profile.lang]} ·{" "}
+                {languages[profile.lang]} ·{" "}
                 {profile.level} · 하루 {profile.daily}분
               </strong>
               <p>
@@ -2135,9 +2064,9 @@ export default function App() {
                   profile.goals.includes(certificationGoal) &&
                   !examBlueprint(profile))
               }
-              onClick={() => (step < 6 ? setStep(step + 1) : void savePlan())}
+              onClick={() => (step < 6 ? setStep(step + 1) : savePlan())}
             >
-              {step === 6 ? (busy ? "계획 생성 중…" : "커리큘럼 생성") : "다음"}
+              {step === 6 ? "학습 설정 저장" : "다음"}
             </Button>
           </div>
         </section>
@@ -2156,7 +2085,7 @@ export default function App() {
               {state.profile.goals.join(" · ") || "기초 역량을 체계적으로 쌓기"}
             </h2>
             <p>
-              {flags[lang]} {languages[lang]} · {state.profile.level} · 하루{" "}
+              {languages[lang]} · {state.profile.level} · 하루{" "}
               {state.profile.daily}분
             </p>
             {certification && (
@@ -3711,7 +3640,7 @@ export default function App() {
             <div>
               <h2>학습 프로필</h2>
               <p>
-                {flags[lang]} {languages[lang]} · {state.profile.level}
+                {languages[lang]} · {state.profile.level}
               </p>
             </div>
           </section>
@@ -3776,7 +3705,7 @@ export default function App() {
             />
             <SettingsRow
               icon={Settings}
-              title="AI 및 서비스 안내"
+              title="서비스 안내"
               value={auth ? undefined : "Demo Mode"}
               onClick={() => go("auth")}
             />

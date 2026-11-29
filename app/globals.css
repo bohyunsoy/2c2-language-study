@@ -1,21 +1,23 @@
 @import "tailwindcss";
 
 :root {
-  --blue: #3864ba;
-  --blue-hover: #2d53a0;
-  --blue-light: #e8f0fe;
-  --blue-border: #a3bae8;
-  --background: #fafaf8;
+  color-scheme: light;
+  accent-color: var(--accent);
+  --accent: #111;
+  --accent-hover: #333;
+  --accent-subtle: #f0f0f0;
+  --accent-border: #aaa;
+  --background: #fafafa;
   --white: #fff;
-  --surface: #f5f6f8;
-  --surface-strong: #ebedf0;
-  --ink: #20242c;
-  --muted: #7a818d;
-  --body-muted: #626a77;
-  --border: #e5e7eb;
-  --success: #639b83;
-  --success-light: #edf5f0;
-  --warning: #d5a35b;
+  --surface: #f5f5f5;
+  --surface-strong: #ebebeb;
+  --ink: #171717;
+  --muted: #737373;
+  --body-muted: #5f5f5f;
+  --border: #e0e0e0;
+  --success: #171717;
+  --success-light: #ededed;
+  --warning: #555;
   --page-width: 560px;
   --gutter: 20px;
   --nav-height: 65px;
@@ -30,7 +32,7 @@ body {
   color: var(--ink);
   background: var(--background);
   font:
-    15px/1.6 Inter,
+    1rem/1.6 Inter,
     Pretendard,
     "Noto Sans KR",
     system-ui,
@@ -44,7 +46,7 @@ button:disabled {
   cursor: default;
 }
 :focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 h1,
@@ -79,7 +81,7 @@ small,
   font-size: 13px;
 }
 a {
-  color: var(--blue);
+  color: var(--accent);
   text-underline-offset: 3px;
 }
 svg {
@@ -113,7 +115,7 @@ svg {
   border-bottom: 1px solid var(--border);
 }
 .wordmark {
-  color: var(--blue);
+  color: var(--accent);
   font-size: 22px;
   font-weight: 700;
   min-height: 44px;
@@ -153,7 +155,7 @@ svg {
   white-space: nowrap;
 }
 .bottom-nav button[aria-current] {
-  color: var(--blue);
+  color: var(--accent);
   font-weight: 650;
 }
 @media (min-width: 600px) {
@@ -206,7 +208,7 @@ svg {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--blue);
+  background: var(--accent);
   transition: width 220ms ease;
 }
 .time-grid {
@@ -237,16 +239,16 @@ svg {
   font-size: 12px;
 }
 .time-option[aria-pressed="true"] {
-  background: var(--blue-light);
-  border-color: var(--blue);
-  box-shadow: inset 0 0 0 0.5px var(--blue);
-  color: var(--blue);
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 0.5px var(--accent);
+  color: var(--accent);
 }
 .time-option[aria-pressed="true"] small {
-  color: var(--blue);
+  color: var(--accent);
 }
 .time-option:hover {
-  border-color: var(--blue-border);
+  border-color: var(--accent-border);
 }
 .custom-time {
   display: flex !important;
@@ -281,12 +283,12 @@ svg {
   margin: 0;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid #a0a7b3;
+  border: 1px solid #aaa;
   display: grid;
   place-items: center;
 }
 .environment input:checked {
-  border: 6px solid var(--blue);
+  border: 6px solid var(--accent);
 }
 [data-page="home"] .main > * + * {
   margin-top: 19px;
@@ -295,9 +297,10 @@ svg {
   margin-top: 2px;
 }
 .recommend-card {
-  background: var(--surface);
+  background: var(--white);
+  border: 1px solid var(--border);
   padding: 16px;
-  border-radius: 20px;
+  border-radius: 16px;
 }
 .recommend-label {
   display: flex;
@@ -308,7 +311,7 @@ svg {
   margin-bottom: 8px;
 }
 .recommend-label svg {
-  color: var(--blue);
+  color: var(--accent);
 }
 .recommend-copy {
   display: grid;
@@ -359,11 +362,11 @@ svg {
 }
 .primary {
   min-height: 50px;
-  background: var(--blue);
+  background: var(--accent);
   color: var(--white);
 }
 .primary:hover {
-  background: var(--blue-hover);
+  background: var(--accent-hover);
 }
 .secondary {
   border-color: var(--border);
@@ -394,8 +397,8 @@ svg {
 .icon-button:hover,
 .icon-button[aria-pressed="true"],
 .icon-button.selected {
-  color: var(--blue);
-  background: var(--blue-light);
+  color: var(--accent);
+  background: var(--accent-subtle);
 }
 .between,
 .button-row {
@@ -504,9 +507,9 @@ svg {
 }
 .chips .selected,
 .upload-modes button[aria-pressed="true"] {
-  background: var(--blue-light);
-  color: var(--blue);
-  border-color: var(--blue-border);
+  background: var(--accent-subtle);
+  color: var(--accent);
+  border-color: var(--accent-border);
   font-weight: 650;
 }
 .tile-top {
@@ -523,7 +526,7 @@ svg {
   place-items: center;
   width: 40px;
   height: 40px;
-  color: var(--blue);
+  color: var(--accent);
   background: var(--surface);
   border-radius: 10px;
   flex: none;
@@ -571,7 +574,7 @@ svg {
   color: var(--success);
 }
 .project-steps [data-status="next"] {
-  color: var(--blue);
+  color: var(--accent);
   font-weight: 650;
 }
 .step-dot {
@@ -624,7 +627,7 @@ svg {
 .conversation .reply {
   justify-self: end;
   padding: 10px 14px;
-  background: var(--blue-light);
+  background: var(--accent-subtle);
   border-radius: 15px 15px 3px 15px;
   white-space: pre-wrap;
 }
@@ -654,7 +657,7 @@ svg {
   margin-top: 3px;
   border-radius: 22px;
   background: transparent;
-  border-color: #cbd0d8;
+  border-color: #ccc;
 }
 .flash-answer {
   animation: enter 180ms ease-out;
@@ -745,8 +748,8 @@ summary {
   border-radius: 0 12px 12px 0;
 }
 .timeline-stage[aria-current] {
-  border-color: var(--blue);
-  background: var(--blue-light);
+  border-color: var(--accent);
+  background: var(--accent-subtle);
 }
 .timeline-stage .period {
   position: absolute;
@@ -821,7 +824,7 @@ summary {
 .upload {
   display: grid;
   gap: 5px;
-  border: 1px dashed var(--blue-border);
+  border: 1px dashed var(--accent-border);
   padding: 12px;
   border-radius: 14px;
 }
@@ -871,7 +874,7 @@ textarea {
   width: auto;
   min-height: 0;
   margin: 0;
-  accent-color: var(--blue);
+  accent-color: var(--accent);
 }
 .divided {
   border-top: 1px solid var(--border);
@@ -909,7 +912,7 @@ textarea {
   margin: 0;
 }
 .skill-row .progress span {
-  background: #648acb;
+  background: #333;
 }
 .insight h2 {
   display: flex;
@@ -918,7 +921,7 @@ textarea {
   margin-bottom: 5px;
 }
 .insight svg {
-  color: var(--blue);
+  color: var(--accent);
 }
 .settings-profile {
   display: flex;
@@ -929,7 +932,7 @@ textarea {
   border-radius: 16px;
 }
 .settings-profile > svg {
-  color: var(--blue);
+  color: var(--accent);
 }
 .settings-group,
 .home-extras {
@@ -962,13 +965,15 @@ textarea {
 .settings-row:hover {
   background: var(--surface);
 }
-[data-page="onboarding"] .narrow,
 [data-page="upload"] .narrow {
   border: 0;
   padding: 0;
 }
-[data-page="onboarding"] .narrow > .chips button {
-  min-height: 48px;
+[data-page="onboarding"] .chips button {
+  border-radius: 999px;
+}
+[data-page="onboarding"] .chips button[aria-pressed="true"] {
+  border-color: var(--accent);
 }
 .wizard-buttons > .primary {
   flex: 1;
@@ -984,7 +989,7 @@ textarea {
   color: var(--body-muted);
 }
 .landing-hero h1 span {
-  color: var(--blue);
+  color: var(--accent);
 }
 @keyframes enter {
   from {
@@ -1029,7 +1034,7 @@ textarea {
 }
 .quiz-options button[aria-pressed="true"] {
   background: var(--surface);
-  border-color: var(--blue-border);
+  border-color: var(--accent-border);
 }
 .quiz-options button[data-correct="true"] {
   background: var(--success-light);
@@ -1055,7 +1060,7 @@ textarea {
   align-items: center;
 }
 .analysis-units svg {
-  color: var(--blue);
+  color: var(--accent);
 }
 .session-chart {
   list-style: none;
@@ -1083,11 +1088,11 @@ textarea {
   background: var(--surface-strong);
 }
 .session-track span {
-  background: var(--blue);
+  background: var(--accent);
   border-right: 1px solid white;
 }
 .session-track span:nth-child(even) {
-  background: #648acb;
+  background: #333;
 }
 
 [data-page="home"] .main {
