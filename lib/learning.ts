@@ -110,6 +110,9 @@ export type State = {
     Record<Lang, { profile: Profile; aiPlan?: State["aiPlan"] }>
   >;
   personalStudy?: PersonalStudy;
+  personalResume?: Partial<
+    Record<Lang, Pick<PersonalStudy, "projectId" | "title" | "lang" | "skill">>
+  >;
   active: string[];
   custom: Project[];
   saved: string[];

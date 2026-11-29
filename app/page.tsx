@@ -82,6 +82,7 @@ import type {
   Word,
   Slot,
   Skill,
+  PersonalStudy,
   Session,
 } from "../lib/learning";
 
@@ -174,6 +175,9 @@ export default function App() {
   const [customTime, setCustomTime] = useState(false);
   const [alt, setAlt] = useState(0);
   const [target, setTarget] = useState<Target | null>(null);
+  const [projectOrigin, setProjectOrigin] = useState<"library" | "curriculum">(
+    "curriculum",
+  );
   const [projectId, setProjectId] = useState("economy");
   const [limit, setLimit] = useState<number | null>(null);
   const [answer, setAnswer] = useState("");
@@ -414,20 +418,26 @@ export default function App() {
         Math.max(now, ...state.words.map((w) => Date.parse(w.added))),
   );
   const candidates = recommend(state, minutes, state.environment);
-  const reviewFirst =
-    due.length > 0 &&
-    minutes >= 3 &&
-    minutes <= 5 &&
-    (alt === 0 || !candidates.length);
-  const chosen =
-    candidates[
-      (reviewFirst
-        ? 0
-        : Math.max(
-            0,
-            alt - (due.length && minutes >= 3 && minutes <= 5 ? 1 : 0),
-          )) % Math.max(1, candidates.length)
-    ];
+  const canReview = due.length > 0 && minutes >= 3 && minutes <= 5;
+  const recommendations = [
+    ...(canReview
+      ? [{ skill: "어휘" as const, minutes: 3, target: null }]
+      : []),
+    ...candidates
+      .filter(
+        (candidate, index) =>
+          !(canReview && candidate.chunk.skill === "어휘") &&
+          candidates.findIndex(
+            (item) => item.chunk.skill === candidate.chunk.skill,
+          ) === index,
+      )
+      .map((target) => ({
+        skill: target.chunk.skill,
+        minutes: target.chunk.minutes,
+        target,
+      })),
+  ];
+  const rec = recommendations[alt % Math.max(1, recommendations.length)];
   const recorded = target ? (state.positions[target.chunk.id] ?? 0) : 0;
   const position = target
     ? Math.min(recorded, target.chunk.activities.length - 1)
@@ -679,7 +689,11 @@ export default function App() {
           },
     );
   }
-  function openProject(id: string) {
+  function openProject(
+    id: string,
+    origin: "library" | "curriculum" = "curriculum",
+  ) {
+    setProjectOrigin(origin);
     setProjectId(id);
     go("project");
   }
@@ -1150,28 +1164,29 @@ export default function App() {
     setRevealed(false);
     setMessage("복습 결과에 맞춰 다음 복습 시간을 정했어요.");
   };
-  const rec = reviewFirst
-    ? { skill: "어휘" as const, minutes: 3 }
-    : chosen
-      ? { skill: chosen.chunk.skill, minutes: chosen.chunk.minutes }
-      : null;
+  const pendingPersonal = state.personalResume?.[lang];
 
-  function startPersonal(project: Project) {
-    if (!personalSkill || personalStudy) return;
+  function startPersonal(
+    material: Pick<PersonalStudy, "projectId" | "title" | "lang" | "skill">,
+  ) {
     const time = timestamp();
+    const id = crypto.randomUUID();
     setTimerNow(time);
-    setState((s) => ({
-      ...s,
-      personalStudy: {
-        id: crypto.randomUUID(),
-        projectId: project.id,
-        title: project.title,
-        lang: project.lang,
-        skill: personalSkill,
-        elapsedMs: 0,
-        startedAt: time,
-      },
-    }));
+    setPersonalResult(null);
+    setState((s) => {
+      if (s.personalStudy) return s;
+      const pending = { ...s.personalResume };
+      if (
+        pending[material.lang]?.projectId === material.projectId &&
+        pending[material.lang]?.skill === material.skill
+      )
+        delete pending[material.lang];
+      return {
+        ...s,
+        personalResume: pending,
+        personalStudy: { ...material, id, elapsedMs: 0, startedAt: time },
+      };
+    });
   }
 
   function togglePersonalTimer() {
@@ -1191,7 +1206,7 @@ export default function App() {
     });
   }
 
-  function finishPersonal() {
+  function finishPersonal(resumeLater: boolean) {
     if (!personalStudy) return;
     const time = timestamp();
     const seconds = Math.floor(personalElapsed(personalStudy, time) / 1000);
@@ -1202,6 +1217,17 @@ export default function App() {
         {
           ...s,
           personalStudy: undefined,
+          personalResume: resumeLater
+            ? {
+                ...s.personalResume,
+                [personalStudy.lang]: {
+                  projectId: personalStudy.projectId,
+                  title: personalStudy.title,
+                  lang: personalStudy.lang,
+                  skill: personalStudy.skill,
+                },
+              }
+            : s.personalResume,
           completed: [
             ...s.completed,
             {
@@ -1219,6 +1245,7 @@ export default function App() {
         { skill: personalStudy.skill, seconds },
       );
     });
+    if (resumeLater) go("home");
   }
 
   function saveTextbook(event: React.FormEvent<HTMLFormElement>) {
@@ -1238,13 +1265,17 @@ export default function App() {
       "내 교재",
     );
     setState((s) => ({ ...s, custom: [...s.custom, project] }));
-    openProject(project.id);
+    openProject(project.id, "library");
   }
 
   const resume = all
     .flatMap((project) => project.chunks.map((chunk) => ({ project, chunk })))
     .find((c) => c.chunk.id === state.paused);
-  const card = (p: Project, library = false) => {
+  const card = (
+    p: Project,
+    library = false,
+    origin: "library" | "curriculum" = library ? "library" : "curriculum",
+  ) => {
     const Icon =
       p.type === "뉴스"
         ? Newspaper
@@ -1288,7 +1319,10 @@ export default function App() {
             </button>
           )}
         </div>
-        <button className="plain-title" onClick={() => openProject(p.id)}>
+        <button
+          className="plain-title"
+          onClick={() => openProject(p.id, origin)}
+        >
           {p.title}
         </button>
         <p>
@@ -1307,7 +1341,7 @@ export default function App() {
                   const c = firstChunk(p);
                   addProject(p);
                   if (c && p.lang === lang) start({ project: p, chunk: c });
-                  else openProject(p.id);
+                  else openProject(p.id, origin);
                 }}
               >
                 지금 공부하기
@@ -1363,7 +1397,7 @@ export default function App() {
                   다음 학습 시작
                 </Button>
               )}
-              {link("프로젝트 보기", () => openProject(p.id))}
+              {link("프로젝트 보기", () => openProject(p.id, origin))}
             </div>
           </>
         )}
@@ -1373,7 +1407,12 @@ export default function App() {
   const isFlashcard = !!activity?.word && target?.chunk.skill === "어휘";
   const PracticePanel = isFlashcard ? "details" : "div";
   return (
-    <AppShell page={page} tabs={nav} navigate={go}>
+    <AppShell
+      page={page}
+      tabs={nav}
+      navigate={go}
+      activeTab={page === "project" ? projectOrigin : undefined}
+    >
       {offline && (
         <div className="notice">
           오프라인 상태예요. 열어 둔 데모 학습을 이어갈 수 있어요.
@@ -1482,14 +1521,15 @@ export default function App() {
             onChange={selectEnvironment}
           />
           <LearningRecommendationCard
-            item={rec}
+            item={rec ?? null}
             onStart={() => {
-              if (reviewFirst) {
+              if (!rec) return;
+              if (!rec.target) {
                 log("recommendation_accepted", "review");
                 setReview(due[0].id);
                 setRevealed(false);
                 go("words");
-              } else if (chosen) start(chosen, true);
+              } else start(rec.target, true);
             }}
             onPersonal={() => {
               if (!rec) return;
@@ -1514,6 +1554,17 @@ export default function App() {
                 onClick={() => {
                   setPersonalResult(null);
                   setTimerNow(timestamp());
+                  go("personal");
+                }}
+              />
+            )}
+            {!personalStudy && pendingPersonal && (
+              <SettingsRow
+                icon={Play}
+                title="이어서 공부하기"
+                value={pendingPersonal.title}
+                onClick={() => {
+                  startPersonal(pendingPersonal);
                   go("personal");
                 }}
               />
@@ -2025,11 +2076,6 @@ export default function App() {
               </article>
             ))}
           </div>
-          <div className="lower-heading between">
-            <h2>진행 중인 프로젝트</h2>
-            {link("콘텐츠 추가", () => go("library"))}
-          </div>
-          <div className="grid-two">{activeProjects.map((p) => card(p))}</div>
           <section className="stack">
             <div className="between">
               <h2>나의 자료</h2>
@@ -2037,12 +2083,17 @@ export default function App() {
             </div>
             {state.custom.length ? (
               <div className="grid-two">
-                {state.custom.map((p) => card(p, true))}
+                {state.custom.map((p) => card(p, true, "curriculum"))}
               </div>
             ) : (
               <p>추가한 자료가 여기에 표시돼요.</p>
             )}
           </section>
+          <div className="lower-heading between">
+            <h2>진행 중인 프로젝트</h2>
+            {link("콘텐츠 추가", () => go("library"))}
+          </div>
+          <div className="grid-two">{activeProjects.map((p) => card(p))}</div>
         </>
       )}
       {page === "project" && detail && (
@@ -2079,8 +2130,15 @@ export default function App() {
                   setMessage("커리큘럼에 추가했어요.");
                 }}
               >
-                커리큘럼에 추가
+                {state.active.includes(detail.id)
+                  ? "커리큘럼에 추가됨"
+                  : "커리큘럼에 추가"}
               </Button>
+              {projectOrigin === "library" && (
+                <Button variant="ghost" onClick={() => go("library")}>
+                  라이브러리로 돌아가기
+                </Button>
+              )}
               {activeProjects.some((p) => p.id === detail.id) && (
                 <Button
                   variant="ghost"
@@ -2090,7 +2148,7 @@ export default function App() {
                       active: s.active.filter((id) => id !== detail.id),
                       excluded: [...(s.excluded ?? []), detail.id],
                     }));
-                    go("curriculum");
+                    go(projectOrigin);
                   }}
                 >
                   커리큘럼에서 제거
@@ -2798,7 +2856,10 @@ export default function App() {
                 <Button variant="outline" onClick={togglePersonalTimer}>
                   {running ? "잠시 멈추기" : "계속하기"}
                 </Button>
-                <Button onClick={finishPersonal}>학습종료</Button>
+                <Button variant="outline" onClick={() => finishPersonal(true)}>
+                  나중에 이어하기
+                </Button>
+                <Button onClick={() => finishPersonal(false)}>학습종료</Button>
               </div>
             </>
           ) : personalResult !== null ? (
@@ -2820,7 +2881,14 @@ export default function App() {
                   className="personal-material"
                   key={project.id}
                   variant="outline"
-                  onClick={() => startPersonal(project)}
+                  onClick={() =>
+                    startPersonal({
+                      projectId: project.id,
+                      title: project.title,
+                      lang: project.lang,
+                      skill: personalSkill,
+                    })
+                  }
                 >
                   {project.title}
                 </Button>
@@ -2978,7 +3046,7 @@ export default function App() {
                               { type: "link" },
                             ),
                           );
-                          openProject(p.id);
+                          openProject(p.id, "library");
                         } catch {
                           setMessage(
                             "올바른 http 또는 https 주소를 입력해 주세요.",
@@ -3060,7 +3128,7 @@ export default function App() {
                     ? s.active
                     : [...s.active, p.id],
                 }));
-                openProject(p.id);
+                openProject(p.id, "library");
               }}
             >
               내 커리큘럼에 추가
