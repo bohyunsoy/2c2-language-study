@@ -248,6 +248,7 @@ export function Flashcard({
   word,
   example,
   note,
+  translation,
   language,
   visible,
   playing,
@@ -259,6 +260,7 @@ export function Flashcard({
   word: string;
   example: string;
   note: string;
+  translation?: string;
   language: string;
   visible: boolean;
   playing: boolean;
@@ -277,6 +279,7 @@ export function Flashcard({
         <div className="flash-answer" aria-live="polite">
           <b>{meaning}</b>
           <p lang={language}>{example}</p>
+          {translation && <p>{translation}</p>}
         </div>
       ) : (
         <p>이 단어의 의미를 떠올려 보세요.</p>

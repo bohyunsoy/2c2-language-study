@@ -9,6 +9,13 @@ import {
   SettingsRow,
   TimeOptionCard,
 } from "../components/study-ui";
+import {
+  certificationGoal,
+  examBlueprint,
+  exams,
+  levelOptions,
+  normalizeProfile,
+} from "../lib/exams";
 import { Button } from "../components/ui/button";
 import { useEffect, useState, useRef } from "react";
 import {
@@ -43,7 +50,9 @@ import { motion, useReducedMotion } from "framer-motion";
 import { createClient } from "@supabase/supabase-js";
 import type { Session as AuthSession } from "@supabase/supabase-js";
 import {
+  activityTranslation,
   buildProject,
+  examProject,
   catalog,
   complete,
   defaultProfile,
@@ -178,6 +187,11 @@ export default function App() {
   const [speed, setSpeed] = useState(1);
   const [repeat, setRepeat] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [profileDrafts, setProfileDrafts] = useState<
+    Partial<Record<Lang, Profile>>
+  >({});
+  const [translations, setTranslations] = useState<Record<string, string>>({});
+  const [materialTranslations, setMaterialTranslations] = useState("");
   const [languageDraft, setLanguageDraft] = useState<Lang[]>([]);
   const [personalSkill, setPersonalSkill] = useState<Skill | null>(null);
   const [personalResult, setPersonalResult] = useState<number | null>(null);
@@ -347,9 +361,13 @@ export default function App() {
     all.find((p) => state.active.includes(p.id)) ??
     all.find((p) => !state.excluded?.includes(p.id));
   const activeProjects = all.filter(
-    (p) => state.active.includes(p.id) || p.id === primary?.id,
+    (p) =>
+      p.type === "자격증" ||
+      state.active.includes(p.id) ||
+      p.id === primary?.id,
   );
   const selectedLanguages = state.studyLanguages ?? [state.profile.lang];
+  const certification = examBlueprint(state.profile);
   const personalStudy = state.personalStudy;
   const running = personalStudy?.startedAt != null;
   useEffect(() => {
@@ -415,7 +433,9 @@ export default function App() {
     ? Math.min(recorded, target.chunk.activities.length - 1)
     : 0;
   const activity = target?.chunk.activities[position];
-  const detail = [...catalog, ...state.custom].find((p) => p.id === projectId);
+  const detail = [...all, ...catalog, ...state.custom].find(
+    (p) => p.id === projectId,
+  );
   const libraryItems = [...catalog, ...state.custom].filter(
     (p) => p.lang === (libraryLang ?? state.profile.lang),
   );
@@ -435,7 +455,8 @@ export default function App() {
   const selectedWord = state.words.find((w) => w.id === review);
   const lang = state.profile.lang;
   const quiz =
-    target?.project.lang === "fr" &&
+    activity?.choices ??
+    (target?.project.lang === "fr" &&
     target.chunk.skill === "문법" &&
     activity?.answer
       ? {
@@ -444,7 +465,7 @@ export default function App() {
           viennes: ["viennes", "viens", "venais"],
           반과거: ["복합과거", "반과거", "대과거"],
         }[activity.answer]
-      : undefined;
+      : undefined);
   function stopAudio() {
     speechToken++;
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
@@ -480,7 +501,11 @@ export default function App() {
     setAlt(0);
     setState((s) =>
       event(
-        event({ ...s, environment: n }, "environment_selected", n),
+        event(
+          { ...s, environment: n, profile: { ...s.profile, environment: n } },
+          "environment_selected",
+          n,
+        ),
         "recommendation_generated",
         { minutes, environment: n },
       ),
@@ -739,10 +764,36 @@ export default function App() {
       setBusy(false);
     }
   }
-  function beginOnboarding(fresh = false, startingStep = 0) {
-    setProfile(
-      fresh ? { ...defaultProfile, goals: [], topics: [] } : state.profile,
+  function savedProfile(language: Lang) {
+    const existing =
+      language === state.profile.lang
+        ? state.profile
+        : state.languageSettings?.[language]?.profile;
+    return normalizeProfile(
+      existing ?? {
+        ...defaultProfile,
+        lang: language,
+        goals: [],
+        topics: [],
+        level: language === "ja" ? "N5" : defaultProfile.level,
+      },
     );
+  }
+
+  function editLanguage(language: Lang) {
+    if (language === profile.lang) return;
+    setProfileDrafts((drafts) => ({ ...drafts, [profile.lang]: profile }));
+    setProfile(profileDrafts[language] ?? savedProfile(language));
+    setDiagnose(false);
+    setDiagnostic([]);
+  }
+
+  function beginOnboarding(fresh = false, startingStep = 0) {
+    const start = fresh
+      ? { ...defaultProfile, goals: [], topics: [] }
+      : savedProfile(state.profile.lang);
+    setProfile(start);
+    setProfileDrafts({});
     setLanguageDraft(fresh ? [defaultProfile.lang] : selectedLanguages);
     setStep(startingStep);
     setDiagnostic([]);
@@ -750,46 +801,71 @@ export default function App() {
     log("onboarding_started");
     go("onboarding");
   }
+
   async function savePlan() {
+    const profiles = languageDraft.map((language) =>
+      language === profile.lang
+        ? profile
+        : (profileDrafts[language] ?? savedProfile(language)),
+    );
+    const invalid = profiles.find(
+      (p) => p.goals.includes(certificationGoal) && !examBlueprint(p),
+    );
+    if (invalid) {
+      editLanguage(invalid.lang);
+      setStep(2);
+      setMessage(
+        languages[invalid.lang] + " 자격증의 목표 레벨을 선택해 주세요.",
+      );
+      return;
+    }
     setBusy(true);
     setMessage("");
     try {
-      const output = await ai("plan", profile);
+      const entries = await Promise.all(
+        profiles.map(
+          async (p) =>
+            [
+              p.lang,
+              { profile: p, aiPlan: (await ai("plan", p)) ?? undefined },
+            ] as const,
+        ),
+      );
+      const settings = Object.fromEntries(entries);
       setState((s) => {
-        const preferred = catalog
-          .filter((p) => p.lang === profile.lang)
-          .sort(
-            (a, b) =>
-              Number(
-                profile.goals.some((g) => g.includes(b.type)) ||
-                  profile.topics.includes(b.topic),
-              ) -
-              Number(
-                profile.goals.some((g) => g.includes(a.type)) ||
-                  profile.topics.includes(a.topic),
-              ),
-          )[0];
+        const activeLanguage = languageDraft.includes(s.profile.lang)
+          ? s.profile.lang
+          : languageDraft[0];
+        const current = settings[activeLanguage];
+        const preferred = profiles.flatMap((p) => {
+          if (
+            [...catalog, ...s.custom].some(
+              (item) => item.lang === p.lang && s.active.includes(item.id),
+            )
+          )
+            return [];
+          const project =
+            catalog.find(
+              (item) =>
+                item.lang === p.lang &&
+                (p.goals.some((g) => g.includes(item.type)) ||
+                  p.topics.includes(item.topic)),
+            ) ?? catalog.find((item) => item.lang === p.lang);
+          return project ? [project.id] : [];
+        });
         return event(
           {
             ...s,
-            profile,
+            profile: current.profile,
+            aiPlan: current.aiPlan,
             studyLanguages: languageDraft,
-            languageSettings:
-              s.profile.lang !== profile.lang
-                ? {
-                    ...s.languageSettings,
-                    [s.profile.lang]: { profile: s.profile, aiPlan: s.aiPlan },
-                  }
-                : s.languageSettings,
-            environment: profile.environment,
-            aiPlan: output ?? undefined,
-            active: s.active.some((id) =>
-              [...catalog, ...s.custom].some(
-                (p) => p.id === id && p.lang === profile.lang,
-              ),
-            )
-              ? s.active
-              : [...s.active, ...(preferred ? [preferred.id] : [])],
+            languageSettings: {
+              ...s.languageSettings,
+              [s.profile.lang]: { profile: s.profile, aiPlan: s.aiPlan },
+              ...settings,
+            },
+            environment: current.profile.environment,
+            active: [...s.active, ...preferred],
           },
           "onboarding_completed",
         );
@@ -801,6 +877,43 @@ export default function App() {
       setBusy(false);
     }
   }
+
+  async function revealMeaning() {
+    if (!activity || !target) return;
+    setVisible(!visible);
+    if (
+      visible ||
+      activityTranslation(activity) ||
+      target.chunk.skill !== "어휘"
+    )
+      return;
+    const key = activity.text;
+    if (translations[key]) return;
+    setTranslations((prev) => ({
+      ...prev,
+      [key]: "한국어 뜻을 확인하고 있어요…",
+    }));
+    try {
+      const translated = await ai("translate", {
+        text: key,
+        lang: target.project.lang,
+      });
+      setTranslations((prev) => ({
+        ...prev,
+        [key]:
+          translated?.translation ??
+          "이 문장의 한국어 뜻이 등록되어 있지 않아요. 자료를 추가할 때 한국어 번역을 함께 입력할 수 있어요.",
+      }));
+    } catch {
+      setTranslations((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      setMessage("한국어 뜻을 가져오지 못했어요. 다시 시도해 주세요.");
+    }
+  }
+
   async function analyze() {
     setMessage("");
     let validUrl: string | undefined;
@@ -865,6 +978,21 @@ export default function App() {
         );
         p.goal = result.objective;
       }
+      const translatedLines = materialTranslations
+        .split("\n")
+        .map((line) => line.trim());
+      const sourceSentences =
+        clean
+          .match(/[^.!?。！？\n]+[.!?。！？]*/g)
+          ?.map((line) => line.trim())
+          .filter(Boolean) ?? [];
+      p.chunks.forEach((chunk) =>
+        chunk.activities.forEach((item) => {
+          const position = sourceSentences.indexOf(item.text.trim());
+          if (!item.translation && position >= 0)
+            item.translation = translatedLines[position] || undefined;
+        }),
+      );
       setAnalysis({
         project: p,
         summary: result?.summary || clean.slice(0, 190),
@@ -1553,50 +1681,47 @@ export default function App() {
               "이 계획은 커리큘럼에서 다시 수정할 수 있어요.",
             ][step],
           )}
-          {step === 0 &&
-            chips(
-              Object.values(languages),
-              languageDraft.map((lang) => languages[lang]),
-              (value) => {
-                const language = (Object.keys(languages) as Lang[]).find(
-                  (key) => languages[key] === value,
-                );
-                if (!language) return;
-                const next = languageDraft.includes(language)
-                  ? languageDraft.filter((key) => key !== language)
-                  : [...languageDraft, language];
-                setLanguageDraft(next);
-                if (next.length && !next.includes(profile.lang))
-                  setProfile(
-                    state.languageSettings?.[next[0]]?.profile ?? {
-                      ...profile,
-                      lang: next[0],
-                    },
+          {step === 0
+            ? chips(
+                Object.values(languages),
+                languageDraft.map((key) => languages[key]),
+                (value) => {
+                  const language = (Object.keys(languages) as Lang[]).find(
+                    (key) => languages[key] === value,
                   );
-              },
-            )}
+                  if (!language) return;
+                  const next = languageDraft.includes(language)
+                    ? languageDraft.filter((key) => key !== language)
+                    : [...languageDraft, language];
+                  setLanguageDraft(next);
+                  if (next.length && !next.includes(profile.lang))
+                    editLanguage(next[0]);
+                },
+              )
+            : languageDraft.length > 1 && (
+                <div className="stack">
+                  <strong>설정 중인 언어 · {languages[profile.lang]}</strong>
+                  {chips(
+                    languageDraft.map((key) => languages[key]),
+                    [languages[profile.lang]],
+                    (value) => {
+                      const next = languageDraft.find(
+                        (key) => languages[key] === value,
+                      );
+                      if (next) editLanguage(next);
+                    },
+                  )}
+                </div>
+              )}
           {step === 1 && (
             <>
-              {chips(
-                [
-                  "완전 초보",
-                  "A1",
-                  "A2",
-                  "B1",
-                  "B2",
-                  "C1",
-                  "C2",
-                  "잘 모르겠어요",
-                ],
-                [profile.level],
-                (v) => {
-                  setProfile({ ...profile, level: v });
-                  setDiagnose(v === "잘 모르겠어요");
-                },
-              )}
+              {chips(levelOptions(profile.lang), [profile.level], (v) => {
+                setProfile({ ...profile, level: v });
+                setDiagnose(v === "잘 모르겠어요");
+              })}
               {diagnose && (
                 <div className="soft stack">
-                  <p>학습용 간이 진단이에요. 공식 CEFR 인증 시험이 아닙니다.</p>
+                  <p>학습용 간이 진단이에요. 공식 인증 시험이 아닙니다.</p>
                   {(() => {
                     const tests: Record<
                       Lang,
@@ -1667,7 +1792,15 @@ export default function App() {
                             setProfile({
                               ...profile,
                               level:
-                                score === 4 ? "B1" : score >= 2 ? "A2" : "A1",
+                                profile.lang === "ja"
+                                  ? score === 4
+                                    ? "N4"
+                                    : "N5"
+                                  : score === 4
+                                    ? "B1"
+                                    : score >= 2
+                                      ? "A2"
+                                      : "A1",
                             });
                             setDiagnose(false);
                           }}
@@ -1688,6 +1821,25 @@ export default function App() {
                   ...profile,
                   goals: selector(profile.goals, v),
                 }),
+              )}
+              {profile.goals.includes(certificationGoal) && (
+                <label>
+                  {exams[profile.lang].name} 목표 레벨
+                  <select
+                    value={profile.examLevel ?? ""}
+                    onChange={(e) =>
+                      setProfile({
+                        ...profile,
+                        examLevel: e.target.value || undefined,
+                      })
+                    }
+                  >
+                    <option value="">목표 레벨 선택</option>
+                    {exams[profile.lang].levels.map((level) => (
+                      <option key={level}>{level}</option>
+                    ))}
+                  </select>
+                </label>
               )}
               <label>
                 직접 목표 입력
@@ -1784,7 +1936,10 @@ export default function App() {
               disabled={
                 busy ||
                 (step === 0 && !languageDraft.length) ||
-                (step === 1 && diagnose)
+                (step === 1 && diagnose) ||
+                (step === 2 &&
+                  profile.goals.includes(certificationGoal) &&
+                  !examBlueprint(profile))
               }
               onClick={() => (step < 6 ? setStep(step + 1) : void savePlan())}
             >
@@ -1810,6 +1965,25 @@ export default function App() {
               {flags[lang]} {languages[lang]} · {state.profile.level} · 하루{" "}
               {state.profile.daily}분
             </p>
+            {certification && (
+              <div className="stack">
+                <strong>
+                  {certification.name} {certification.level} 시험 대비
+                </strong>
+                <p>
+                  {certification.tasks.map(([, title]) => title).join(" · ")}
+                </p>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    const project = examProject(state.profile);
+                    if (project) openProject(project.id);
+                  }}
+                >
+                  시험 유형 연습 시작
+                </Button>
+              </div>
+            )}
             {state.aiPlan && <p>{state.aiPlan.summary}</p>}
             <Button variant="outline" onClick={() => beginOnboarding()}>
               목표와 학습 계획 수정
@@ -2081,13 +2255,17 @@ export default function App() {
                       word={activity.word}
                       example={activity.text}
                       note={activity.note}
+                      translation={
+                        activityTranslation(activity) ??
+                        translations[activity.text]
+                      }
                       language={target.project.lang}
                       visible={visible}
                       playing={speaking}
                       saved={state.words.some(
                         (w) => w.id === target.project.id + activity.word,
                       )}
-                      onToggle={() => setVisible(!visible)}
+                      onToggle={() => void revealMeaning()}
                       onPlay={() =>
                         speaking
                           ? stopAudio()
@@ -2176,7 +2354,7 @@ export default function App() {
                       <Button
                         variant="outline"
                         aria-expanded={visible}
-                        onClick={() => setVisible(!visible)}
+                        onClick={() => void revealMeaning()}
                       >
                         {visible
                           ? "설명 숨기기"
@@ -2191,7 +2369,11 @@ export default function App() {
                           {target.chunk.skill === "듣기" && (
                             <p lang={target.project.lang}>{activity.text}</p>
                           )}
-                          {activity.note}
+                          {target.chunk.skill === "어휘"
+                            ? (activityTranslation(activity) ??
+                              translations[activity.text] ??
+                              "한국어 뜻을 확인할 수 없어요.")
+                            : activity.note}
                         </div>
                       )}
                     </>
@@ -2440,6 +2622,7 @@ export default function App() {
             {chips(
               [
                 "전체",
+                "나의 자료",
                 "뉴스",
                 "드라마",
                 "영화",
@@ -2450,7 +2633,6 @@ export default function App() {
                 "문법",
                 "어휘",
                 "회화",
-                "나의 자료",
               ],
               [type],
               setType,
@@ -2489,6 +2671,11 @@ export default function App() {
                       "B2",
                       "C1",
                       "C2",
+                      "N5",
+                      "N4",
+                      "N3",
+                      "N2",
+                      "N1",
                     ].map((x) => (
                       <option key={x}>{x}</option>
                     ))}
@@ -2742,6 +2929,19 @@ export default function App() {
                     onChange={(e) => setMaterial(e.target.value)}
                   />
                 </label>
+                <details>
+                  <summary>한국어 번역 함께 입력</summary>
+                  <label>
+                    문장별 한국어 번역 (선택)
+                    <textarea
+                      rows={3}
+                      maxLength={16000}
+                      value={materialTranslations}
+                      onChange={(e) => setMaterialTranslations(e.target.value)}
+                      placeholder="원문의 문장 순서에 맞춰 한 줄씩 입력해 주세요."
+                    />
+                  </label>
+                </details>
                 <div className="button-row">
                   <Button disabled={busy} onClick={() => void analyze()}>
                     <Sparkles size={17} />

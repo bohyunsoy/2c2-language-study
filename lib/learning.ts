@@ -1,3 +1,10 @@
+import {
+  examBlueprint,
+  jlptExamples,
+  jlptLevels,
+  normalizeProfile,
+} from "./exams";
+
 export const languages = {
   fr: "프랑스어",
   en: "영어",
@@ -19,8 +26,10 @@ export type Activity = {
   title: string;
   text: string;
   note: string;
+  translation?: string;
   prompt?: string;
   answer?: string;
+  choices?: string[];
   word?: string;
   audio?: boolean;
 };
@@ -49,6 +58,7 @@ export type Profile = {
   lang: Lang;
   level: string;
   goals: string[];
+  examLevel?: string;
   topics: string[];
   method: string;
   daily: number;
@@ -234,6 +244,51 @@ export const frenchWords = [
     "앵 데피 · 남성 명사",
   ],
 ];
+const stockTranslations: Record<string, string> = {
+  "L’emploi des jeunes progresse.": "청년 고용이 늘고 있습니다.",
+  "Les jeunes cherchent un premier emploi.":
+    "청년들은 첫 일자리를 찾고 있습니다.",
+  "Le nombre d’apprentis continue de progresser.":
+    "견습생 수는 계속 늘고 있습니다.",
+  "Ils entrent sur le marché du travail.": "그들은 노동 시장에 진입합니다.",
+  "Un apprenti partage son temps entre une école et une entreprise.":
+    "견습생은 학교와 기업에서 시간을 나누어 보냅니다.",
+  "L’entreprise propose des stages.": "그 회사는 인턴십을 제공합니다.",
+  "Cependant, des difficultés persistent.":
+    "그러나 어려움은 여전히 남아 있습니다.",
+  "Le premier emploi reste un défi.": "첫 취업은 여전히 도전 과제입니다.",
+
+  "Many commuters take the train to work.":
+    "많은 통근자가 기차를 타고 출근합니다.",
+  "A reliable service can make daily travel easier.":
+    "믿을 만한 교통 서비스는 일상적인 이동을 더 편리하게 해 줍니다.",
+  "コーヒーを一つお願いします。": "커피 한 잔 부탁드립니다.",
+  "店内でお召し上がりですか。": "매장에서 드시겠습니까?",
+  "はい、そうです。": "네, 그렇습니다.",
+  "¿Dónde está la estación?": "역은 어디에 있나요?",
+  "Está cerca de la plaza.": "광장 근처에 있습니다.",
+  "Siga todo recto.": "계속 직진하세요.",
+  "Tu as retrouvé le carnet ?": "수첩을 찾았어?",
+  "Je l’ai laissé au café hier.": "어제 카페에 두고 왔어.",
+  "On peut y retourner ensemble.": "같이 다시 가 볼 수 있어.",
+  "Bonjour, je voudrais un café, s’il vous plaît.":
+    "안녕하세요, 커피 한 잔 부탁드립니다.",
+  "Vous le prenez sur place ?": "여기서 드시나요?",
+  "Oui, merci.": "네, 감사합니다.",
+  "Quand je suis arrivé, il pleuvait.":
+    "내가 도착했을 때 비가 내리고 있었습니다.",
+  "J’ai ouvert la fenêtre parce que j’avais chaud.":
+    "더워서 창문을 열었습니다.",
+  "La Cigale, ayant chanté tout l’été, se trouva fort dépourvue quand la bise fut venue.":
+    "여름 내내 노래한 매미는 찬바람이 불어오자 가진 것이 거의 없었습니다.",
+  "Pas un seul petit morceau de mouche ou de vermisseau.":
+    "파리나 작은 벌레 한 조각도 없었습니다.",
+};
+
+export function activityTranslation(activity: Activity) {
+  return activity.translation ?? stockTranslations[activity.text.trim()];
+}
+
 const article =
   "L’emploi des jeunes progresse en France. Le nombre d’apprentis continue de progresser. Un apprenti partage son temps entre une école et une entreprise. Cependant, le premier emploi reste un défi.";
 export function buildProject(
@@ -281,6 +336,7 @@ export function buildProject(
               title: "낯선 표현 찾기",
               text,
               note: "문맥을 읽고 기억할 표현과 의미를 메모해 보세요.",
+              translation: stockTranslations[text],
               prompt: "표현과 의미를 적어 보세요.",
             })),
         },
@@ -606,7 +662,7 @@ export const catalog = [
     "회화",
     "일상생활",
     "ja",
-    "A2",
+    "N5",
     "コーヒーを一つお願いします。店内でお召し上がりですか。はい、そうです。",
   ),
   buildProject(
@@ -619,8 +675,128 @@ export const catalog = [
     "¿Dónde está la estación? Está cerca de la plaza. Siga todo recto.",
   ),
 ];
+export function examProject(profile: Profile): Project | null {
+  const exam = examBlueprint(profile);
+  if (!exam) return null;
+  const id = "exam-" + profile.lang + "-" + exam.level;
+  const sample: [string, string, string] =
+    profile.lang === "ja"
+      ? jlptExamples[exam.level]
+      : profile.lang === "fr"
+        ? ["Je l’ai laissé au café hier.", "어제 카페에 두고 왔어요.", "café"]
+        : profile.lang === "en"
+          ? [
+              "Many commuters take the train to work.",
+              "많은 통근자가 기차로 출근합니다.",
+              "train",
+            ]
+          : ["Está cerca de la plaza.", "광장 근처에 있습니다.", "plaza"];
+  const [text, translation, keyword] = sample;
+  const distractors = Object.entries(jlptExamples)
+    .filter(([level]) => level !== exam.level)
+    .slice(0, 2)
+    .map(([, example]) => example);
+  const grammar = (
+    {
+      N5: ["まで", "도달 지점"],
+      N4: ["ので", "이유"],
+      N3: ["ため", "원인"],
+      N2: ["とはいえ", "양보"],
+      N1: ["ないことには", "필수 조건"],
+    } as Record<string, [string, string]>
+  )[exam.level];
+  const choices = (
+    answer: string,
+    alternatives: string[],
+    position: number,
+  ) => [
+    ...alternatives.slice(0, position),
+    answer,
+    ...alternatives.slice(position),
+  ];
+  const questionFor = (skill: Skill): Partial<Activity> =>
+    profile.lang === "ja" && skill === "어휘"
+      ? {
+          text: text.replace(keyword, "＿＿"),
+          prompt: "빈칸에 들어갈 표현을 고르세요.",
+          answer: keyword,
+          choices: choices(
+            keyword,
+            distractors.map((item) => item[2]),
+            1,
+          ),
+        }
+      : profile.lang === "ja" && skill === "문법" && grammar
+        ? {
+            prompt: grammar[0] + "이 문장에서 나타내는 의미를 고르세요.",
+            answer: grammar[1],
+            choices: choices(grammar[1], ["비교", "예시"], 2),
+            note:
+              grammar[0] +
+              "은(는) 이 문장에서 " +
+              grammar[1] +
+              "을(를) 나타냅니다.",
+          }
+        : profile.lang === "ja" && (skill === "독해" || skill === "듣기")
+          ? {
+              prompt:
+                skill === "독해"
+                  ? "글의 내용과 일치하는 것을 고르세요."
+                  : "들은 내용과 일치하는 것을 고르세요.",
+              answer: translation,
+              choices: choices(
+                translation,
+                distractors.map((item) => item[1]),
+                skill === "독해" ? 0 : 2,
+              ),
+            }
+          : {};
+  return {
+    id,
+    title: exam.name + " " + exam.level + " 준비",
+    lang: profile.lang,
+    level: exam.level,
+    type: "자격증",
+    topic: "시험 대비",
+    source: "2C2 자체 제작 시험 유형 연습",
+    goal: exam.tasks.map(([, title]) => title).join(" · "),
+    chunks: exam.tasks.map(([skill, title], i) => ({
+      id: id + "-" + i,
+      title,
+      skill,
+      minutes: skill === "작문" ? 10 : skill === "어휘" ? 3 : 5,
+      environment: skill === "말하기" ? 2 : skill === "듣기" ? 1 : 0,
+      requires: [],
+      activities: [
+        {
+          title,
+          text,
+          translation,
+          audio: skill === "듣기",
+          note:
+            skill === "문법"
+              ? "주절과 종속절의 관계 및 연결 표현을 살펴보세요."
+              : translation,
+          prompt:
+            skill === "작문"
+              ? "같은 상황을 설명하는 메시지를 대상 언어로 작성하세요."
+              : skill === "말하기"
+                ? "같은 상황에서 자신의 선택과 이유를 말해 보세요."
+                : skill === "문법"
+                  ? "문장을 의미 단위로 나누고 연결 표현의 역할을 설명하세요."
+                  : skill === "어휘"
+                    ? "빈칸에 들어갈 표현을 적어 보세요."
+                    : "이 문장의 핵심 내용을 한국어로 적어 보세요.",
+          ...questionFor(skill),
+        },
+      ],
+    })),
+  };
+}
+
 export function projectsFor(state: State) {
-  return [...catalog, ...state.custom].filter(
+  const exam = examProject(state.profile);
+  return [...(exam ? [exam] : []), ...catalog, ...state.custom].filter(
     (p) => p.lang === state.profile.lang,
   );
 }
@@ -668,15 +844,18 @@ export function recommend(state: State, minutes: number, environment: number) {
             chunk.requires.every((id) => done.has(id)),
         )
         .map((chunk, index) => {
+          const scale =
+            state.profile.lang === "ja" ? ["완전 초보", ...jlptLevels] : levels;
           const levelDistance = Math.abs(
-            Math.max(0, levels.indexOf(project.level)) -
-              Math.max(0, levels.indexOf(state.profile.level)),
+            Math.max(0, scale.indexOf(project.level)) -
+              Math.max(0, scale.indexOf(state.profile.level)),
           );
           const skillMinutes = recent
             .filter((s) => s.skill === chunk.skill)
             .reduce((a, s) => a + s.minutes, 0);
           const score =
             (state.paused === chunk.id ? 100 : 0) +
+            (project.type === "자격증" ? 60 : 0) +
             (active.includes(project.id) ? 30 : 0) +
             (state.profile.topics.includes(project.topic) ? 5 : 0) +
             (state.profile.goals.some((g) => g.includes(project.type))
@@ -774,8 +953,15 @@ export function switchStudyLanguage(state: State, lang: Lang): State {
   const saved = state.languageSettings?.[lang];
   return {
     ...state,
-    profile: saved?.profile ?? { ...state.profile, lang },
+    profile: normalizeProfile(
+      saved?.profile ?? {
+        ...defaultProfile,
+        lang,
+        level: lang === "ja" ? "N5" : defaultProfile.level,
+      },
+    ),
     aiPlan: saved?.aiPlan,
+    environment: saved?.profile.environment ?? defaultProfile.environment,
     languageSettings: {
       ...state.languageSettings,
       [state.profile.lang]: { profile: state.profile, aiPlan: state.aiPlan },
