@@ -1,3 +1,4 @@
+import type { StudyPlan } from "./adaptive-study";
 import {
   examBlueprint,
   jlptExamples,
@@ -73,6 +74,7 @@ export type Session = {
   minutes: number;
   date: string;
   seconds?: number;
+  generated?: StudyPlan;
 };
 export type PersonalStudy = {
   id: string;
@@ -82,6 +84,7 @@ export type PersonalStudy = {
   skill: Skill;
   elapsedMs: number;
   startedAt: number | null;
+  budgetMinutes?: number;
 };
 export type Word = {
   id: string;
@@ -110,6 +113,10 @@ export type State = {
     Record<Lang, { profile: Profile; aiPlan?: State["aiPlan"] }>
   >;
   personalStudy?: PersonalStudy;
+  generatedDrafts?: Record<
+    string,
+    { plan: StudyPlan; chunk: Chunk; projectId: string }
+  >;
   personalResume?: Partial<
     Record<Lang, Pick<PersonalStudy, "projectId" | "title" | "lang" | "skill">>
   >;
@@ -907,6 +914,7 @@ export function complete(
   chunk: Chunk,
   minutes: number,
   date = new Date().toISOString(),
+  metrics?: { seconds: number; generated: StudyPlan },
 ): State {
   if (state.completed.some((s) => s.id === chunk.id)) return state;
   const words = chunk.activities
@@ -936,6 +944,7 @@ export function complete(
         skill: chunk.skill,
         minutes,
         date,
+        ...metrics,
       },
     ],
     words: [...state.words, ...words],

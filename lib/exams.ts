@@ -90,3 +90,65 @@ export const jlptExamples: Record<string, [string, string, string]> = {
     "制度",
   ],
 };
+
+export const examReferences = {
+  ja: "https://www.jlpt.jp/e/about/levelsummary.html",
+  fr: "https://www.france-education-international.fr/diplome/delf-tout-public",
+  en: "https://www.cambridgeenglish.org/exams-and-tests/qualifications/",
+  es: "https://examenes.cervantes.es/es/dele/que-es",
+};
+
+const difficultyNotes: Record<string, string> = {
+  A1: "자기소개와 익숙한 일상 표현",
+  A2: "짧은 생활 정보, 일상 거래와 간단한 설명",
+  B1: "익숙한 주제의 요지, 경험 설명과 이유 제시",
+  B2: "비교적 복잡한 글, 주장과 근거, 관점 비교",
+  C1: "긴 글과 함축, 글의 구조와 격식에 맞는 표현",
+  C2: "복합 자료 종합, 미세한 의미 차이와 정확한 표현",
+  N5: "기초 문자와 일상 표현, 천천히 말하는 짧은 대화",
+  N4: "기초 문법과 일상 지문, 느린 대화의 핵심",
+  N3: "일상 지문의 요지와 자연스러운 속도에 가까운 대화",
+  N2: "폭넓은 주제의 논지와 자연스러운 속도의 대화",
+  N1: "논리적·추상적 글, 함축과 복잡한 담화의 이해",
+};
+
+const examDifficulty: Record<Exclude<Lang, "ja">, Record<string, string>> = {
+  en: {
+    A2: "A2 Key · 생활 표지와 공지, 짧은 메시지와 기본 대화",
+    B1: "B1 Preliminary · 일상 글의 요지와 세부 정보, 이메일과 연결된 발화",
+    B2: "B2 First · 논지 파악, 어휘·문법 문항과 문장 변환, 에세이와 사진 비교",
+    C1: "C1 Advanced · 복잡한 텍스트의 함의, 문장 변환, 독자와 목적에 맞춘 글쓰기",
+    C2: "C2 Proficiency · 의미의 미세한 차이, 복합 자료와 논증의 종합 및 평가",
+  },
+  fr: {
+    A1: "DELF A1 · 짧은 공지의 기본 정보, 양식 작성과 자기소개",
+    A2: "DELF A2 · 일상 안내와 메시지, 경험을 짧게 설명하기",
+    B1: "DELF B1 · 익숙한 주제의 글과 대화, 의견을 이유와 함께 표현하기",
+    B2: "DELF B2 · 주장과 근거 비교, 자신의 관점을 구조적으로 옹호하기",
+    C1: "DALF C1 · 여러 문서의 요약과 종합, 구조화된 발표와 토론",
+    C2: "DALF C2 · 자료의 통합 이해, 정교한 반론 및 목적과 독자에 맞는 표현",
+  },
+  es: {
+    A1: "DELE A1 · 표지와 생활 안내의 핵심 정보, 기본 인사와 개인 정보",
+    A2: "DELE A2 · 일상 메시지와 대화의 요구 파악, 익숙한 상황 설명",
+    B1: "DELE B1 · 경험의 흐름 파악, 일상 문제에 의견과 이유 제시",
+    B2: "DELE B2 · 글의 관점과 논거 구분, 대안을 비교하고 논증하기",
+    C1: "DELE C1 · 격식과 관점이 다른 복합 자료, 함축과 문체 구분",
+    C2: "DELE C2 · 여러 매체의 내용과 함의를 종합해 정밀하게 표현하기",
+  },
+};
+
+export function difficultyFor(level: string, lang?: Lang) {
+  return (
+    (lang && lang !== "ja" ? examDifficulty[lang][level] : undefined) ??
+    difficultyNotes[level] ??
+    "기초 표현을 이해하고 짧은 문장을 구성하기"
+  );
+}
+
+export function practiceLevel(profile: Profile) {
+  const levels = profile.lang === "ja" ? jlptLevels : cefr;
+  const current = Math.max(0, levels.indexOf(profile.level));
+  const target = levels.indexOf(examBlueprint(profile)?.level ?? "");
+  return levels[target < 0 ? current : Math.min(current + 1, target)];
+}

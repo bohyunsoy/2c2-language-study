@@ -16,6 +16,12 @@ import {
   levelOptions,
   normalizeProfile,
 } from "../lib/exams";
+import {
+  demoActivities,
+  planStudy,
+  type StudyPlan,
+} from "../lib/adaptive-study";
+import { difficultyFor, examReferences } from "../lib/exams";
 import { Button } from "../components/ui/button";
 import { useEffect, useState, useRef } from "react";
 import {
@@ -83,6 +89,7 @@ import type {
   Slot,
   Skill,
   PersonalStudy,
+  Activity,
   Session,
 } from "../lib/learning";
 
@@ -164,7 +171,7 @@ const minutesFor = (project: Project) =>
   project.chunks.reduce((sum, c) => sum + c.minutes, 0);
 const selector = (a: string[], v: string) =>
   a.includes(v) ? a.filter((x) => x !== v) : [...a, v];
-type Target = { project: Project; chunk: Chunk };
+type Target = { project: Project; chunk: Chunk; plan?: StudyPlan };
 
 export default function App() {
   const [state, setState] = useState<State>(initial);
@@ -184,6 +191,8 @@ export default function App() {
   const [visible, setVisible] = useState(false);
   const [lookup, setLookup] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [personalBudget, setPersonalBudget] = useState(5);
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
   const [reschedule, setReschedule] = useState(false);
@@ -417,7 +426,11 @@ export default function App() {
       Date.parse(w.due) <=
         Math.max(now, ...state.words.map((w) => Date.parse(w.added))),
   );
-  const candidates = recommend(state, minutes, state.environment);
+  const fitting = recommend(state, minutes, state.environment);
+  const candidates =
+    !fitting.length && minutes < 3
+      ? recommend(state, 3, state.environment)
+      : fitting;
   const canReview = due.length > 0 && minutes >= 3 && minutes <= 5;
   const recommendations = [
     ...(canReview
@@ -522,7 +535,9 @@ export default function App() {
     );
   }
   function start(item: Target, accepted = false) {
-    setTarget(item);
+    const draft = state.generatedDrafts?.[item.chunk.id];
+    const selected = item.plan ? item : draft ? { ...item, ...draft } : item;
+    setTarget(selected);
     setLimit(null);
     setPaused(false);
     setReschedule(false);
@@ -536,7 +551,20 @@ export default function App() {
     setStarted(timestamp());
     setState((s) => {
       let next = event(
-        { ...s, paused: item.chunk.id },
+        {
+          ...s,
+          paused: item.chunk.id,
+          generatedDrafts: selected.plan
+            ? {
+                ...s.generatedDrafts,
+                [item.chunk.id]: {
+                  plan: selected.plan,
+                  chunk: selected.chunk,
+                  projectId: item.project.id,
+                },
+              }
+            : s.generatedDrafts,
+        },
         s.positions[item.chunk.id] || s.paused === item.chunk.id
           ? "learning_resumed"
           : "learning_started",
@@ -548,6 +576,62 @@ export default function App() {
     });
     go("learn");
   }
+  async function generateStudy(item: Target) {
+    if (generating) return;
+    if (state.generatedDrafts?.[item.chunk.id]) {
+      start(item, true);
+      return;
+    }
+    const plan = planStudy(state.profile, item.chunk, minutes, state.completed);
+    const profile = state.profile;
+    const exam = examBlueprint(profile);
+    const origin = location.href;
+    setGenerating(true);
+    try {
+      let generated: { activities: Activity[] } | null = null;
+      try {
+        const response = await ai("study", {
+          lang: profile.lang,
+          currentLevel: profile.level,
+          targetLevel: exam?.level,
+          exam: exam?.name,
+          examTask: exam?.tasks.find(
+            ([skill]) => skill === item.chunk.skill,
+          )?.[1],
+          practiceLevel: plan.practiceLevel,
+          difficulty: difficultyFor(plan.practiceLevel, profile.lang),
+          minutes: plan.budgetMinutes,
+          count: plan.activityCount,
+          skill: item.chunk.skill,
+          topic: item.project.topic,
+          examples: item.chunk.activities
+            .slice(0, 3)
+            .map((a) => a.text)
+            .join("\n")
+            .slice(0, 2400),
+        });
+        if (response?.activities?.length === plan.activityCount)
+          generated = response;
+      } catch {
+        /* Use local exercises when the API is unavailable. */
+      }
+      if (origin !== location.href) return;
+      const activities =
+        generated?.activities ??
+        demoActivities(profile, item.chunk, plan, item.project.level);
+      start(
+        {
+          ...item,
+          plan,
+          chunk: { ...item.chunk, minutes: plan.budgetMinutes, activities },
+        },
+        true,
+      );
+    } finally {
+      setGenerating(false);
+    }
+  }
+
   function pause(exit: boolean) {
     if (!target) return;
     stopAudio();
@@ -574,9 +658,28 @@ export default function App() {
     const duration = Math.max(1, Math.round(elapsed / 60000));
     setSurvey((sessions.length + 1) % 3 === 0);
     setState((s) => {
-      const next = complete(s, target.project, target.chunk, duration);
+      const metrics = target.plan
+        ? {
+            seconds: Math.max(0, Math.floor(elapsed / 1000)),
+            generated: target.plan,
+          }
+        : undefined;
+      const next = complete(
+        s,
+        target.project,
+        target.chunk,
+        duration,
+        undefined,
+        metrics,
+      );
       if (next === s) return s;
-      const recorded = event(next, "learning_completed", target.chunk.id);
+      const generatedDrafts = { ...next.generatedDrafts };
+      delete generatedDrafts[target.chunk.id];
+      const recorded = event(
+        { ...next, generatedDrafts },
+        "learning_completed",
+        target.chunk.id,
+      );
       return projectProgress(target.project, next) === 100 &&
         projectProgress(target.project, s) < 100
         ? event(recorded, "project_completed", target.project.id)
@@ -1168,6 +1271,7 @@ export default function App() {
 
   function startPersonal(
     material: Pick<PersonalStudy, "projectId" | "title" | "lang" | "skill">,
+    budgetMinutes = minutes,
   ) {
     const time = timestamp();
     const id = crypto.randomUUID();
@@ -1184,7 +1288,13 @@ export default function App() {
       return {
         ...s,
         personalResume: pending,
-        personalStudy: { ...material, id, elapsedMs: 0, startedAt: time },
+        personalStudy: {
+          ...material,
+          id,
+          elapsedMs: 0,
+          startedAt: time,
+          budgetMinutes,
+        },
       };
     });
   }
@@ -1268,9 +1378,22 @@ export default function App() {
     openProject(project.id, "library");
   }
 
-  const resume = all
-    .flatMap((project) => project.chunks.map((chunk) => ({ project, chunk })))
-    .find((c) => c.chunk.id === state.paused);
+  const pausedDraft = state.paused
+    ? state.generatedDrafts?.[state.paused]
+    : undefined;
+  const pausedProject = all.find((p) => p.id === pausedDraft?.projectId);
+  const resume =
+    pausedDraft && pausedProject
+      ? {
+          project: pausedProject,
+          chunk: pausedDraft.chunk,
+          plan: pausedDraft.plan,
+        }
+      : all
+          .flatMap((project) =>
+            project.chunks.map((chunk) => ({ project, chunk })),
+          )
+          .find((c) => c.chunk.id === state.paused);
   const card = (
     p: Project,
     library = false,
@@ -1521,18 +1644,38 @@ export default function App() {
             onChange={selectEnvironment}
           />
           <LearningRecommendationCard
-            item={rec ?? null}
+            item={rec ? { skill: rec.skill, minutes } : null}
+            generating={generating}
             onStart={() => {
-              if (!rec) return;
-              if (!rec.target) {
-                log("recommendation_accepted", "review");
-                setReview(due[0].id);
-                setRevealed(false);
-                go("words");
-              } else start(rec.target, true);
+              if (!rec || generating) return;
+              if (rec.target) {
+                void generateStudy(rec.target);
+                return;
+              }
+              const project = all.find((p) => due[0].id.startsWith(p.id));
+              if (!project) return;
+              void generateStudy({
+                project,
+                chunk: {
+                  id: "review-" + crypto.randomUUID(),
+                  title: "기억할 표현 복습하기",
+                  skill: "어휘",
+                  minutes,
+                  environment: 0,
+                  requires: [],
+                  activities: due.map((w) => ({
+                    title: w.term,
+                    text: w.example,
+                    note: w.meaning,
+                    prompt: w.term + "의 뜻을 적어 보세요.",
+                    answer: w.meaning.split(" · ")[0],
+                  })),
+                },
+              });
             }}
             onPersonal={() => {
               if (!rec) return;
+              setPersonalBudget(minutes);
               setPersonalResult(null);
               setPersonalSkill(rec.skill);
               setTimerNow(timestamp());
@@ -2021,6 +2164,18 @@ export default function App() {
                 <strong>
                   {certification.name} {certification.level} 시험 대비
                 </strong>
+                <a
+                  href={
+                    certification.name === "DALF"
+                      ? "https://www.france-education-international.fr/diplome/dalf"
+                      : examReferences[lang]
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  시험 공식 안내
+                </a>
+                <p>{difficultyFor(certification.level, lang)}</p>
                 <p>
                   {certification.tasks.map(([, title]) => title).join(" · ")}
                 </p>
@@ -2298,6 +2453,15 @@ export default function App() {
                 </>
               )}
             </section>
+          )}
+          {target.plan && (
+            <p className="meta">
+              연습 수준 {target.plan.practiceLevel} ·{" "}
+              {target.plan.budgetMinutes}분 · {target.plan.activityCount}개
+              {target.plan.fasterPace
+                ? " · 완료 속도를 반영해 분량을 늘렸어요"
+                : ""}
+            </p>
           )}
           <div className="study-layout">
             <section className="study-card stack">
@@ -2842,10 +3006,24 @@ export default function App() {
             <>
               <div className="soft personal-clock">
                 <h2>{personalStudy.title}</h2>
-                <output aria-live="off" aria-label="학습 시간">
-                  {formatDuration(personalSeconds)}
+                <output aria-live="off" aria-label="남은 학습 시간">
+                  {formatDuration(
+                    Math.max(
+                      0,
+                      (personalStudy.budgetMinutes ?? minutes) * 60 -
+                        personalSeconds,
+                    ),
+                  )}
                 </output>
-                <p>{running ? "학습 시간 측정 중" : "일시정지 중"}</p>
+                <p>
+                  {!running
+                    ? "일시정지 중"
+                    : personalSeconds >=
+                        (personalStudy.budgetMinutes ?? minutes) * 60
+                      ? "설정 시간 도달 · 계속 기록 중"
+                      : "남은 시간"}
+                </p>
+                <small>공부한 시간 {formatDuration(personalSeconds)}</small>
               </div>
               {personalProject?.url && (
                 <a href={personalProject.url} target="_blank" rel="noreferrer">
@@ -2882,12 +3060,15 @@ export default function App() {
                   key={project.id}
                   variant="outline"
                   onClick={() =>
-                    startPersonal({
-                      projectId: project.id,
-                      title: project.title,
-                      lang: project.lang,
-                      skill: personalSkill,
-                    })
+                    startPersonal(
+                      {
+                        projectId: project.id,
+                        title: project.title,
+                        lang: project.lang,
+                        skill: personalSkill,
+                      },
+                      personalBudget,
+                    )
                   }
                 >
                   {project.title}

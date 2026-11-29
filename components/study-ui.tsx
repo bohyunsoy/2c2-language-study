@@ -153,12 +153,14 @@ export function EnvironmentSelector({
 export function LearningRecommendationCard({
   item,
   onStart,
+  generating = false,
   onPersonal,
   onAlternative,
   onExplore,
 }: {
   item: { skill: string; minutes: number } | null;
   onStart: () => void;
+  generating?: boolean;
   onPersonal: () => void;
   onAlternative: () => void;
   onExplore: () => void;
@@ -175,8 +177,12 @@ export function LearningRecommendationCard({
             <p className="meta">{item.minutes}분</p>
           </div>
           <div className="study-methods">
-            <Button className="full-button" onClick={onStart}>
-              AI 생성 학습
+            <Button
+              className="full-button"
+              onClick={onStart}
+              disabled={generating}
+            >
+              {generating ? "학습 준비 중…" : "AI 생성 학습"}
             </Button>
             <Button
               className="full-button"
