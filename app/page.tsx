@@ -297,6 +297,12 @@ export default function App() {
     const sync = () => setOffline(!navigator.onLine);
     const hash = () => {
       const route = location.hash.slice(1);
+      if (supabase && new URLSearchParams(route).get("error_code") === "otp_expired") {
+        history.replaceState(null, "", location.pathname + "#auth");
+        setPage("auth");
+        setMessage("확인 링크가 만료되었거나 이미 사용됐어요. 이메일을 입력하고 확인 메일을 다시 보내거나 로그인해 주세요.");
+        return;
+      }
       setPage(
         route in titles &&
           !["learn", "finish", "analysis", "project"].includes(route)
@@ -1046,13 +1052,35 @@ export default function App() {
     setBusy(true);
     try {
       const result = register
-        ? await supabase.auth.signUp({ email, password })
+        ? await supabase.auth.signUp({
+            email,
+            password,
+            options: { emailRedirectTo: new URL("/", location.origin).href },
+          })
         : await supabase.auth.signInWithPassword({ email, password });
       if (result.error) throw result.error;
       if (!result.data.session)
         setMessage("이메일의 확인 링크를 누른 다음 로그인해 주세요.");
       else if (register) beginOnboarding(true);
       else go("home");
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function resendConfirmation() {
+    if (!supabase || !email.trim()) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: email.trim(),
+        options: { emailRedirectTo: new URL("/", location.origin).href },
+      });
+      if (error) throw error;
+      setMessage("확인이 필요한 계정이면 새 메일이 도착해요. 이미 확인했다면 로그인해 주세요.");
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
@@ -1648,6 +1676,7 @@ export default function App() {
                 이메일
                 <input
                   type="email"
+                  id="account-email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -1665,6 +1694,17 @@ export default function App() {
               </label>
               <Button type="submit" disabled={busy}>
                 {register ? "회원가입" : "로그인"}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  const input = document.getElementById("account-email");
+                  if (input instanceof HTMLInputElement && input.reportValidity())
+                    void resendConfirmation();
+                }}
+              >
+                확인 메일 다시 보내기
               </Button>
               <button
                 type="button"

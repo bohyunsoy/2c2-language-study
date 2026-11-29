@@ -45,7 +45,7 @@ npm start
 ## Supabase 설정
 
 1. Supabase 프로젝트를 만들고 SQL Editor에서 `supabase/schema.sql` 전체를 실행합니다.
-2. Authentication에서 Email 제공자를 활성화합니다. 로컬 Site URL은 `http://localhost:3000`으로, 배포 시 Site URL은 운영 도메인으로 지정합니다. 이메일 확인이 켜져 있다면 확인 링크를 클릭한 뒤 로그인합니다.
+2. Authentication에서 Email 제공자를 활성화합니다. 운영 Supabase 프로젝트의 Authentication → URL Configuration에서 Site URL과 Redirect URLs에 `https://2c2-language-study.vercel.app/`을 등록합니다. 로컬에서 같은 프로젝트로 테스트할 때는 Redirect URLs에 `http://localhost:3000/`도 추가합니다. 이메일 확인이 켜져 있다면 확인 링크를 클릭한 뒤 로그인합니다.
 3. `.env.example`을 `.env.local`에 복사하고 프로젝트 URL과 anon 또는 publishable key를 입력합니다. 이 키는 브라우저에서 사용되며 사용자별 접근은 RLS가 제한합니다.
 4. 로그인한 사용자의 앱 상태는 `learning_state`의 사용자별 JSON 스냅샷에 저장됩니다. 관계형 테이블은 후속 데이터 이전을 위한 구조입니다. 서로 다른 기기에서 동시에 편집할 경우 마지막 저장이 적용됩니다. 브라우저의 비로그인 데모 기록과 계정 기록은 별도로 보관합니다.
 
