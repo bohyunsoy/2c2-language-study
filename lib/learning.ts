@@ -110,7 +110,7 @@ export type State = {
   profile: Profile;
   studyLanguages?: Lang[];
   languageSettings?: Partial<
-    Record<Lang, { profile: Profile; aiPlan?: State["aiPlan"] }>
+    Record<Lang, { profile: Profile }>
   >;
   personalStudy?: PersonalStudy;
   generatedDrafts?: Record<
@@ -133,7 +133,6 @@ export type State = {
   spentMs?: Record<string, number>;
   excluded?: string[];
   weights?: number[];
-  aiPlan?: { summary: string; months: string[]; weeks: string[] };
 };
 export const defaultProfile: Profile = {
   lang: "fr",
@@ -972,11 +971,10 @@ export function switchStudyLanguage(state: State, lang: Lang): State {
         level: lang === "ja" ? "N5" : defaultProfile.level,
       },
     ),
-    aiPlan: saved?.aiPlan,
     environment: saved?.profile.environment ?? defaultProfile.environment,
     languageSettings: {
       ...state.languageSettings,
-      [state.profile.lang]: { profile: state.profile, aiPlan: state.aiPlan },
+      [state.profile.lang]: { profile: state.profile },
     },
   };
 }

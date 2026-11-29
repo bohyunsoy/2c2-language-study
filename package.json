@@ -23,8 +23,7 @@
     "react-dom": "^19.2.0",
     "recharts": "latest",
     "tailwind-merge": "^3.7.1",
-    "tailwindcss": "^4",
-    "zod": "^4"
+    "tailwindcss": "^4"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",

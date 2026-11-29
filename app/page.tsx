@@ -201,7 +201,6 @@ export default function App() {
   const [profileDrafts, setProfileDrafts] = useState<
     Partial<Record<Lang, Profile>>
   >({});
-  const [translations, setTranslations] = useState<Record<string, string>>({});
   const [materialTranslations, setMaterialTranslations] = useState("");
   const [languageDraft, setLanguageDraft] = useState<Lang[]>([]);
   const [personalSkill, setPersonalSkill] = useState<Skill | null>(null);
@@ -780,28 +779,7 @@ export default function App() {
         c.environment <= state.environment,
     );
   }
-  async function ai(kind: string, input: unknown) {
-    if (!supabase) return null;
-    const result = await fetch("/api/ai", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(auth ? { Authorization: "Bearer " + auth.access_token } : {}),
-      },
-      body: JSON.stringify({ kind, input }),
-      signal: AbortSignal.timeout(28000),
-    });
-    if (result.status === 503) return null;
-    if (!result.ok) {
-      const body = await result.json().catch(() => null);
-      throw new Error(
-        body?.error ||
-          "AI 응답을 받지 못했어요. 다시 시도하거나 내용을 저장해 두세요.",
-      );
-    }
-    return result.json();
-  }
-  async function checkAnswer() {
+  function checkAnswer() {
     if (!activity || !target) return;
     if (activity.word && activity.note.includes(" · ")) {
       const meaning = activity.note.split(" · ")[0];
@@ -823,27 +801,10 @@ export default function App() {
       );
       return;
     }
-    setBusy(true);
-    try {
-      const result = await ai("tutor", {
-        text: activity.text,
-        response: answer,
-        level: state.profile.level,
-        lang: target.project.lang,
-        skill: target.chunk.skill,
-      });
-      setFeedback(
-        result
-          ? "AI 튜터 · " + result.feedback + "\n" + result.suggestion
-          : "데모 안내 · " +
-              activity.note +
-              "\n내 답변을 원문과 대조하고, 이유나 예시를 하나 더 구체적으로 적어 보세요.",
-      );
-    } catch (e) {
-      setFeedback((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    setFeedback(
+      activity.note +
+        "\n내 답변을 원문과 대조하고, 이유나 예시를 하나 더 구체적으로 적어 보세요.",
+    );
   }
   function savedProfile(language: Lang) {
     const existing =
@@ -929,11 +890,10 @@ export default function App() {
         {
           ...s,
           profile: current.profile,
-          aiPlan: undefined,
           studyLanguages: languageDraft,
           languageSettings: {
             ...s.languageSettings,
-            [s.profile.lang]: { profile: s.profile, aiPlan: s.aiPlan },
+            [s.profile.lang]: { profile: s.profile },
             ...settings,
           },
           environment: current.profile.environment,
@@ -943,42 +903,6 @@ export default function App() {
       );
     });
     go("home");
-  }
-
-  async function revealMeaning() {
-    if (!activity || !target) return;
-    setVisible(!visible);
-    if (
-      visible ||
-      activityTranslation(activity) ||
-      target.chunk.skill !== "어휘"
-    )
-      return;
-    const key = activity.text;
-    if (translations[key]) return;
-    setTranslations((prev) => ({
-      ...prev,
-      [key]: "한국어 뜻을 확인하고 있어요…",
-    }));
-    try {
-      const translated = await ai("translate", {
-        text: key,
-        lang: target.project.lang,
-      });
-      setTranslations((prev) => ({
-        ...prev,
-        [key]:
-          translated?.translation ??
-          "이 문장의 한국어 뜻이 등록되어 있지 않아요. 자료를 추가할 때 한국어 번역을 함께 입력할 수 있어요.",
-      }));
-    } catch {
-      setTranslations((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      setMessage("한국어 뜻을 가져오지 못했어요. 다시 시도해 주세요.");
-    }
   }
 
   async function analyze() {
@@ -1100,20 +1024,9 @@ export default function App() {
           throw Error(
             "PDF에서 텍스트를 읽지 못했어요. 복사 가능한 본문을 붙여 넣어 주세요.",
           );
-      } else if (/\.(mp3|m4a|wav|webm|mp4)$/i.test(file.name)) {
-        const form = new FormData();
-        form.set("file", file);
-        const response = await fetch("/api/transcribe", {
-          method: "POST",
-          body: form,
-          headers: auth ? { Authorization: "Bearer " + auth.access_token } : {},
-        });
-        const data = await response.json();
-        if (!response.ok) throw Error(data.error);
-        text = data.text;
       } else
         throw Error(
-          "TXT, PDF, SRT, VTT 또는 지원되는 오디오 파일을 선택해 주세요.",
+          "TXT, PDF, SRT 또는 VTT 파일을 선택해 주세요.",
         );
       setMaterial(text.slice(0, 16000));
       setMaterialTitle(file.name.replace(/\.[^.]+$/, ""));
@@ -2119,7 +2032,6 @@ export default function App() {
                 </Button>
               </div>
             )}
-            {state.aiPlan && <p>{state.aiPlan.summary}</p>}
             <Button variant="outline" onClick={() => beginOnboarding()}>
               목표와 학습 계획 수정
             </Button>
@@ -2131,14 +2043,12 @@ export default function App() {
             </p>
           </div>
           <div className="roadmap">
-            {(
-              state.aiPlan?.months ?? [
-                "기초 역량 보완",
-                "실제 콘텐츠 이해",
-                "표현 및 응용 능력 강화",
-                "종합 학습 및 역량 점검",
-              ]
-            ).map((item, i) => (
+            {[
+              "기초 역량 보완",
+              "실제 콘텐츠 이해",
+              "표현 및 응용 능력 강화",
+              "종합 학습 및 역량 점검",
+            ].map((item, i) => (
               <article
                 className="timeline-stage"
                 key={i}
@@ -2149,13 +2059,12 @@ export default function App() {
                 </span>
                 <h3>{item}</h3>
                 <p>
-                  {state.aiPlan?.weeks[i] ??
-                    [
-                      "핵심 어휘와 문장 구조",
-                      "뉴스 문단 및 듣기",
-                      "요약과 의견 표현",
-                      "복습과 종합 적용",
-                    ][i % 4]}
+                  {[
+                    "핵심 어휘와 문장 구조",
+                    "뉴스 문단 및 듣기",
+                    "요약과 의견 표현",
+                    "복습과 종합 적용",
+                  ][i]}
                 </p>
               </article>
             ))}
@@ -2406,17 +2315,14 @@ export default function App() {
                       word={activity.word}
                       example={activity.text}
                       note={activity.note}
-                      translation={
-                        activityTranslation(activity) ??
-                        translations[activity.text]
-                      }
+                      translation={activityTranslation(activity)}
                       language={target.project.lang}
                       visible={visible}
                       playing={speaking}
                       saved={state.words.some(
                         (w) => w.id === target.project.id + activity.word,
                       )}
-                      onToggle={() => void revealMeaning()}
+                      onToggle={() => setVisible((value) => !value)}
                       onPlay={() =>
                         speaking
                           ? stopAudio()
@@ -2505,7 +2411,7 @@ export default function App() {
                       <Button
                         variant="outline"
                         aria-expanded={visible}
-                        onClick={() => void revealMeaning()}
+                        onClick={() => setVisible((value) => !value)}
                       >
                         {visible
                           ? "설명 숨기기"
@@ -2522,7 +2428,6 @@ export default function App() {
                           )}
                           {target.chunk.skill === "어휘"
                             ? (activityTranslation(activity) ??
-                              translations[activity.text] ??
                               "한국어 뜻을 확인할 수 없어요.")
                             : activity.note}
                         </div>
@@ -2572,16 +2477,8 @@ export default function App() {
                     )}
                     {!quiz && !!answer.trim() && (
                       <div className="button-row">
-                        <Button
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => void checkAnswer()}
-                        >
-                          {busy
-                            ? "피드백을 받는 중…"
-                            : target.chunk.skill === "작문"
-                              ? "피드백 요청"
-                              : "답변 확인"}
+                        <Button variant="outline" onClick={checkAnswer}>
+                          {activity.answer ? "답변 확인" : "연습 안내 보기"}
                         </Button>
                       </div>
                     )}
@@ -3089,10 +2986,10 @@ export default function App() {
                 )}
                 {mode === "파일" && (
                   <label className="upload">
-                    <Upload size={22} /> PDF, TXT, SRT, VTT, 오디오 파일
+                    <Upload size={22} /> PDF, TXT, SRT, VTT
                     <input
                       type="file"
-                      accept=".pdf,.txt,.srt,.vtt,.mp3,.m4a,.wav,.webm,.mp4"
+                      accept=".pdf,.txt,.srt,.vtt"
                       onChange={(e) => void readFile(e.target.files?.[0])}
                     />
                   </label>
