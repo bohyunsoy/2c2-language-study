@@ -38,7 +38,7 @@ export function AppShell({
       ? "curriculum"
       : ["upload", "analysis"].includes(page)
         ? "library"
-        : ["words", "settings", "schedule", "auth", "notifications"].includes(page)
+        : ["words", "settings", "auth", "notifications"].includes(page)
           ? "my"
           : page;
   return (

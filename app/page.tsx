@@ -68,7 +68,6 @@ import type {
   State,
   Lang,
   Word,
-  Slot,
   Skill,
   PersonalResume,
   Activity,
@@ -84,7 +83,6 @@ const nav = [
 ] as const;
 const utilities = [
   ["words", "단어장", Bookmark],
-  ["schedule", "자투리 시간 관리", CalendarDays],
   ["settings", "설정", Settings],
 ] as const;
 const titles: Record<string, string> = Object.fromEntries(
@@ -161,7 +159,10 @@ export default function App() {
   const [auth, setAuth] = useState<AuthSession | null>(null);
   const [showLanding, setShowLanding] = useState(false);
   const checkedFirstVisit = useRef(false);
-  const [page, setPage] = useState("home");
+  const [requestedPage, setPage] = useState("home");
+  const page = requestedPage === "home" || requestedPage === "auth" || auth
+    ? requestedPage
+    : hydrated ? "account-required" : "loading";
   const [minutes, setMinutes] = useState(5);
   const [customTime, setCustomTime] = useState(false);
   const [target, setTarget] = useState<Target | null>(null);
@@ -209,12 +210,6 @@ export default function App() {
   const [review, setReview] = useState<string | null>(null);
   const [reviewQueue, setReviewQueue] = useState<string[]>([]);
   const [revealed, setRevealed] = useState(false);
-  const [slot, setSlot] = useState<Omit<Slot, "id">>({
-    title: "",
-    start: "08:30",
-    end: "09:00",
-    environment: 0,
-  });
   const [offline, setOffline] = useState(false);
   const [survey, setSurvey] = useState(false);
   const pending = useRef<Promise<unknown>>(Promise.resolve());
@@ -232,10 +227,11 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    let revision = 0;
     const update = async (session: AuthSession | null) => {
       if (!active) return;
-      const key = session ? storeKey + ":" + session.user.id : storeKey;
-      const stored = local(key);
+      const current = ++revision;
+      const stored = session ? local(storeKey + ":" + session.user.id) : null;
       let result = stored;
       if (session && !stored && supabase) {
         const { data } = await supabase
@@ -245,31 +241,46 @@ export default function App() {
           .maybeSingle();
         result = data?.snapshot as State | null;
       }
-      if (!active) return;
+      if (!active || current !== revision) return;
       if (!checkedFirstVisit.current) {
         checkedFirstVisit.current = true;
-        let visited = Boolean(stored);
+        let visited = false;
         try {
-          visited ||= localStorage.getItem(visitedKey) === "1";
+          visited = localStorage.getItem(visitedKey) === "1" ||
+            localStorage.getItem(storeKey) !== null;
           localStorage.setItem(visitedKey, "1");
         } catch {}
         if (!session && !visited && !location.hash) setShowLanding(true);
       }
       if (session) setShowLanding(false);
+      if (!session && syncUser.current) {
+        setSourceTimer(false);
+        setTarget(null);
+        setAnalysis(null);
+        setMaterial("");
+        setMaterialTitle("");
+        setSourceUrl("");
+        setMaterialCategory("");
+        setProfileDrafts({});
+        setLanguageDraft([]);
+        setProfile(defaultProfile);
+        setPersonalResult(null);
+        setReview(null);
+        setReviewQueue([]);
+        setWordTerm("");
+        setWordMeaning("");
+      }
       syncUser.current = session?.user.id;
       setAuth(session);
-      setState(migrateLanguageMaterials({ ...initial, ...result }));
+      setState(session ? migrateLanguageMaterials({ ...initial, ...result }) : initial);
       setHydrated(true);
     };
     if (supabase) {
       const client = supabase;
       void client.auth.getSession().then(({ data }) => update(data.session));
       const { data } = client.auth.onAuthStateChange((kind, session) => {
-        if (
-          kind === "SIGNED_IN" ||
-          kind === "SIGNED_OUT" ||
-          kind === "TOKEN_REFRESHED"
-        )
+        if (kind === "SIGNED_OUT") void update(null);
+        else if (kind === "SIGNED_IN" || kind === "TOKEN_REFRESHED")
           setTimeout(() => {
             void update(session);
           }, 0);
@@ -330,12 +341,12 @@ export default function App() {
   }, [accountId]);
 
   useEffect(() => {
-    if (!hydrated) return;
-    const key = accountId ? storeKey + ":" + accountId : storeKey;
+    if (!hydrated || !accountId || syncUser.current !== accountId) return;
+    const key = storeKey + ":" + accountId;
     try {
       localStorage.setItem(key, JSON.stringify(state));
     } catch {}
-    if (!accountId || !supabase || offline) return;
+    if (!supabase || offline) return;
     const client = supabase;
     const timer = setTimeout(() => {
       pending.current = pending.current.then(async () => {
@@ -393,7 +404,7 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
-    if (hydrated && page === "home" && !showLanding) {
+    if (hydrated && accountId && page === "home" && !showLanding) {
       const timer = setTimeout(
         () =>
           setState((s) =>
@@ -405,7 +416,7 @@ export default function App() {
       );
       return () => clearTimeout(timer);
     }
-  }, [hydrated, page, showLanding]);
+  }, [hydrated, accountId, page, showLanding]);
 
   const lang = state.profile.lang;
   const languageLibrary = materialsFor(state, lang);
@@ -903,6 +914,7 @@ export default function App() {
   }
 
   async function analyze() {
+    const owner = accountId;
     setMessage("");
     let url: URL | undefined;
     try {
@@ -945,6 +957,7 @@ export default function App() {
       } catch {
         // Materials remain usable with the standard plan if the service is unavailable.
       }
+      if (syncUser.current !== owner) return;
       setAnalysis(materialProject({
         id: crypto.randomUUID(),
         title: label || plan.title || url?.hostname || material.trim().split("\n")[0].slice(0, 60),
@@ -961,6 +974,7 @@ export default function App() {
 
   async function readFile(file?: File) {
     if (!file) return;
+    const owner = accountId;
     if (file.size > 15 * 1024 * 1024) {
       setMessage("15MB 이하의 파일을 선택해 주세요.");
       return;
@@ -1004,10 +1018,11 @@ export default function App() {
           "TXT, PDF, SRT 또는 VTT 파일을 선택해 주세요.",
         );
       if (text.length > 16000) throw Error("본문은 16,000자 이내로 나누어 추가해 주세요.");
+      if (syncUser.current !== owner) return;
       setMaterial(text);
       setMaterialTitle(file.name.replace(/\.[^.]+$/, ""));
     } catch (e) {
-      setMessage((e as Error).message);
+      if (syncUser.current === owner) setMessage((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -1015,10 +1030,7 @@ export default function App() {
   async function authenticate(e: React.FormEvent) {
     e.preventDefault();
     setMessage("");
-    if (!supabase) {
-      beginOnboarding(true);
-      return;
-    }
+    if (!supabase) return;
     setBusy(true);
     try {
       const result = register
@@ -1035,6 +1047,25 @@ export default function App() {
       else go("home");
     } catch (e) {
       setMessage((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function openAuth(signUp: boolean) {
+    setRegister(signUp);
+    setPassword("");
+    go("auth");
+  }
+  async function signOut() {
+    if (!supabase) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      setPassword("");
+      go("home");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "로그아웃하지 못했어요.");
     } finally {
       setBusy(false);
     }
@@ -1363,15 +1394,15 @@ export default function App() {
   const PracticePanel = isFlashcard ? "details" : "div";
   return (
     <AppShell
-      unread={cloudUnread}
+      unread={Boolean(auth) && cloudUnread}
       page={page}
       tabs={nav}
       navigate={go}
-      activeTab={page === "project" ? projectOrigin : undefined}
+      activeTab={page === "project" ? projectOrigin : page === "account-required" ? requestedPage : undefined}
     >
-      {offline && (
+      {auth && offline && (
         <div className="notice">
-          오프라인 상태예요. 열어 둔 데모 학습을 이어갈 수 있어요.
+          오프라인 상태예요. 이 기기에 학습 기록을 저장해요.
         </div>
       )}
       {message && (
@@ -1386,6 +1417,15 @@ export default function App() {
           </button>
         </div>
       )}
+      {page === "account-required" && (
+        <section className="card narrow stack">
+          <h1>로그아웃 사용시 저장되지 않습니다</h1>
+          <div className="button-row">
+            <Button onClick={() => openAuth(false)}>로그인하기</Button>
+            <Button variant="outline" onClick={() => openAuth(true)}>회원가입하기</Button>
+          </div>
+        </section>
+      )}
       {page === "notifications" && (
         <>
           {heading("알림")}
@@ -1398,7 +1438,7 @@ export default function App() {
           ) : <p className="soft">새 알림이 없어요.</p>}
         </>
       )}
-      {hydrated && page === "home" && !showLanding && (
+      {auth && page === "home" && (
         <>
           <section className="welcome">
             <p className="meta language-kicker">
@@ -1578,7 +1618,7 @@ export default function App() {
               <br />
               당신이 하고 싶었던 언어 공부를 오늘의 자투리 시간 속에 담아보세요.
             </p>
-            <Button onClick={() => go("auth")}>나의 언어 공부 시작하기</Button>
+            <Button onClick={() => openAuth(true)}>나의 언어 공부 시작하기</Button>
           </div>
           <div className="grid-two">
             <section className="card">
@@ -1618,7 +1658,7 @@ export default function App() {
             register ? "학습 시작하기" : "다시 오신 것을 환영해요",
             supabase
               ? "이메일로 학습 공간에 접속하세요."
-              : "Demo Mode에서는 이 브라우저에 학습 기록을 저장해요.",
+              : "계정 서비스에 연결할 수 없어요.",
           )}
           {supabase && (
             <form className="stack" onSubmit={authenticate}>
@@ -1665,12 +1705,6 @@ export default function App() {
               </button>
             </form>
           )}
-          <button
-            className={supabase ? "secondary" : "primary"}
-            onClick={() => beginOnboarding(true)}
-          >
-            데모로 나의 학습 계획 만들기
-          </button>
         </section>
       )}
       {page === "onboarding" && (
@@ -2948,140 +2982,9 @@ export default function App() {
           )}
         </>
       )}
-      {page === "schedule" && (
-        <>
-          {heading(
-            "자투리 시간 관리",
-            "생활 패턴에서 부담 없이 학습할 수 있는 시간을 찾아보세요.",
-          )}
-          <section className="card">
-            <form
-              className="stack"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (slot.end === slot.start) {
-                  setMessage("시작 시간과 종료 시간을 다르게 입력해 주세요.");
-                  return;
-                }
-                setState((s) => ({
-                  ...s,
-                  slots: [...s.slots, { ...slot, id: crypto.randomUUID() }],
-                }));
-                setSlot({ ...slot, title: "" });
-              }}
-            >
-              <label>
-                어떤 시간인가요?
-                <input
-                  required
-                  placeholder="통학, 점심시간, 자기 전…"
-                  value={slot.title}
-                  onChange={(e) => setSlot({ ...slot, title: e.target.value })}
-                />
-              </label>
-              <div className="filters">
-                <label>
-                  시작 시간
-                  <input
-                    type="time"
-                    required
-                    value={slot.start}
-                    onChange={(e) =>
-                      setSlot({ ...slot, start: e.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  종료 시간
-                  <input
-                    type="time"
-                    required
-                    value={slot.end}
-                    onChange={(e) => setSlot({ ...slot, end: e.target.value })}
-                  />
-                </label>
-                <label>
-                  학습 환경
-                  <select
-                    value={slot.environment}
-                    onChange={(e) =>
-                      setSlot({
-                        ...slot,
-                        environment: Number(e.target.value),
-                      })
-                    }
-                  >
-                    {environments.map((x, i) => (
-                      <option key={x} value={i}>
-                        {x}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <Button type="submit">
-                <Plus size={17} />
-                시간대 추가
-              </Button>
-            </form>
-          </section>
-          <div className="grid-two">
-            {state.slots.map((s) => {
-              const toMinutes = (t: string) =>
-                Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-              const minutes =
-                (toMinutes(s.end) - toMinutes(s.start) + 1440) % 1440;
-              const pick = todayRecommendations(all, state, minutes, s.environment, day).items[0];
-              return (
-                <article className="card stack" key={s.id}>
-                  <div className="between">
-                    <h3>{s.title}</h3>
-                    <button
-                      className="icon-button"
-                      aria-label={s.title + " 삭제"}
-                      onClick={() =>
-                        setState((state) => ({
-                          ...state,
-                          slots: state.slots.filter((x) => x.id !== s.id),
-                        }))
-                      }
-                    >
-                      <X size={18} />
-                    </button>
-                  </div>
-                  <p>
-                    {s.start}~{s.end} · {minutes}분 ·{" "}
-                    {environments[s.environment]}
-                  </p>
-                  <p>
-                    {pick
-                      ? "추천 · " + pick.chunk.title
-                      : "가용 시간과 환경에 맞는 학습이 없어요."}
-                  </p>
-                  {pick && (
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        selectTime(minutes);
-                        selectEnvironment(s.environment);
-                        go("home");
-                      }}
-                    >
-                      이 조건으로 추천 보기
-                    </Button>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        </>
-      )}
       {(page === "my" || page === "settings") && (
         <>
-          {heading(
-            "MY",
-            auth?.user.email ?? "데모 학습자 · 이 브라우저에 기록을 저장해요.",
-          )}
+          {heading("MY", auth?.user.email)}
           <section className="settings-profile">
             <UserRound size={24} />
             <div>
@@ -3113,11 +3016,6 @@ export default function App() {
           </section>
           <section className="settings-group" aria-label="학습 도구">
             <SettingsRow
-              icon={CalendarDays}
-              title="자투리 시간 관리"
-              onClick={() => go("schedule")}
-            />
-            <SettingsRow
               icon={Bookmark}
               title="나의 단어장"
               onClick={() => go("words")}
@@ -3127,22 +3025,7 @@ export default function App() {
               title="나의 자료 추가"
               onClick={() => go("upload")}
             />
-            <SettingsRow
-              icon={Settings}
-              title="서비스 안내"
-              value={auth ? undefined : "Demo Mode"}
-              onClick={() => go("auth")}
-            />
-            <SettingsRow
-              icon={UserRound}
-              title={auth ? "로그아웃" : "계정 관리"}
-              onClick={async () => {
-                if (auth) {
-                  await supabase?.auth.signOut();
-                  go("home");
-                } else go("auth");
-              }}
-            />
+            <SettingsRow icon={UserRound} title="로그아웃" onClick={() => void signOut()} />
             <SettingsRow
               icon={Upload}
               title="학습 활동 데이터 내보내기"
