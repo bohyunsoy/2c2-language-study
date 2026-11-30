@@ -87,6 +87,18 @@ export type PersonalStudy = {
   startedAt: number | null;
   budgetMinutes?: number;
 };
+export type PersonalResume = Pick<
+  PersonalStudy,
+  "projectId" | "title" | "lang" | "skill"
+> & Partial<Pick<PersonalStudy, "id" | "elapsedMs" | "budgetMinutes">>;
+
+type TodayProjects = { day: string; ids: string[] };
+type LanguageMaterials = {
+  projects: Project[];
+  saved: string[];
+  todayProjects?: TodayProjects;
+};
+
 export type Word = {
   id: string;
   chunkId?: string;
@@ -119,11 +131,11 @@ export type State = {
     string,
     { plan: StudyPlan; chunk: Chunk; projectId: string }
   >;
-  personalResume?: Partial<
-    Record<Lang, Pick<PersonalStudy, "projectId" | "title" | "lang" | "skill">>
-  >;
+  personalResume?: Partial<Record<Lang, PersonalResume>>;
+  languageMaterials?: Partial<Record<Lang, LanguageMaterials>>;
+  pausedByLanguage?: Partial<Record<Lang, string | null>>;
   active: string[];
-  todayProjects?: { day: string; ids: string[] };
+  todayProjects?: TodayProjects;
   custom: Project[];
   saved: string[];
   completed: Session[];
@@ -806,9 +818,59 @@ export function examProject(profile: Profile): Project | null {
   };
 }
 
+export function materialsFor(state: State, lang: Lang): LanguageMaterials {
+  const stored = state.languageMaterials?.[lang];
+  if (stored) return stored;
+  const projects = state.custom.filter((project) => project.lang === lang);
+  const ids = new Set(projects.map((project) => project.id));
+  const today = state.todayProjects;
+  return {
+    projects,
+    saved: state.saved.filter((id) => ids.has(id)),
+    todayProjects: today && {
+      day: today.day,
+      ids: today.ids.filter((id) => ids.has(id)),
+    },
+  };
+}
+
+export function migrateLanguageMaterials(state: State): State {
+  if (!state.custom.length && !state.saved.length && !state.todayProjects)
+    return state;
+  return {
+    ...state,
+    languageMaterials: Object.fromEntries(
+      (Object.keys(languages) as Lang[]).map((lang) => [lang, materialsFor(state, lang)]),
+    ),
+    custom: [],
+    saved: [],
+    todayProjects: undefined,
+  };
+}
+
+export function updateLanguageMaterials(
+  state: State,
+  lang: Lang,
+  update: (data: LanguageMaterials) => LanguageMaterials,
+): State {
+  const migrated = migrateLanguageMaterials(state);
+  return {
+    ...migrated,
+    languageMaterials: {
+      ...migrated.languageMaterials,
+      [lang]: update(materialsFor(migrated, lang)),
+    },
+  };
+}
+
+export function todayProjectIds(state: State, lang: Lang, day: string) {
+  const today = state.languageMaterials?.[lang]?.todayProjects ?? state.todayProjects;
+  return today?.day === day ? today.ids : [];
+}
+
 export function projectsFor(state: State) {
   const exam = examProject(state.profile);
-  return [...(exam ? [exam] : []), ...catalog, ...state.custom].filter(
+  return [...(exam ? [exam] : []), ...catalog, ...materialsFor(state, state.profile.lang).projects].filter(
     (p) => p.lang === state.profile.lang,
   );
 }
@@ -866,7 +928,7 @@ export function recommend(state: State, minutes: number, environment: number) {
             .filter((s) => s.skill === chunk.skill)
             .reduce((a, s) => a + s.minutes, 0);
           const score =
-            (state.paused === chunk.id ? 100 : 0) +
+            (pausedChunkId(state, project.lang) === chunk.id ? 100 : 0) +
             (project.type === "자격증" ? 60 : 0) +
             (active.includes(project.id) ? 30 : 0) +
             (state.profile.topics.includes(project.topic) ? 5 : 0) +
@@ -935,8 +997,15 @@ export function complete(
       attempts: 0,
       streak: 0,
     }));
+  const pausedByLanguage = { ...state.pausedByLanguage };
+  if (pausedChunkId(state, project.lang) === chunk.id)
+    pausedByLanguage[project.lang] = null;
+  const spentMs = { ...state.spentMs };
+  delete spentMs[chunk.id];
   return {
     ...state,
+    pausedByLanguage,
+    spentMs,
     completed: [
       ...state.completed,
       {
@@ -953,6 +1022,11 @@ export function complete(
     paused: state.paused === chunk.id ? undefined : state.paused,
     positions: { ...state.positions, [chunk.id]: chunk.activities.length },
   };
+}
+
+export function pausedChunkId(state: State, lang: Lang) {
+  const paused = state.pausedByLanguage?.[lang];
+  return paused === undefined ? state.paused : paused;
 }
 
 export function personalElapsed(study: PersonalStudy, now: number) {

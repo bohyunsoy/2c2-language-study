@@ -64,6 +64,11 @@ import {
   patterns,
   projectProgress,
   personalElapsed,
+  pausedChunkId,
+  materialsFor,
+  migrateLanguageMaterials,
+  todayProjectIds,
+  updateLanguageMaterials,
   switchStudyLanguage,
   replan,
   reviewWord,
@@ -79,7 +84,7 @@ import type {
   Word,
   Slot,
   Skill,
-  PersonalStudy,
+  PersonalResume,
   Activity,
   Session,
 } from "../lib/learning";
@@ -201,7 +206,6 @@ export default function App() {
   const [diagnose, setDiagnose] = useState(false);
   const [diagnostic, setDiagnostic] = useState<string[]>([]);
   const [search, setSearch] = useState("");
-  const [libraryLang, setLibraryLang] = useState<Lang | null>(null);
   const [type, setType] = useState("전체");
   const [level, setLevel] = useState("전체");
   const [topic, setTopic] = useState("전체");
@@ -260,7 +264,7 @@ export default function App() {
       if (!active) return;
       syncUser.current = session?.user.id;
       setAuth(session);
-      setState({ ...initial, ...result });
+      setState(migrateLanguageMaterials({ ...initial, ...result }));
       setHydrated(true);
     };
     if (supabase) {
@@ -405,10 +409,11 @@ export default function App() {
     }
   }, [hydrated, page]);
 
-  const materials = state.custom.filter((project) => project.material);
-  const all = materials.filter((project) => project.lang === state.profile.lang);
+  const lang = state.profile.lang;
+  const languageLibrary = materialsFor(state, lang);
+  const all = languageLibrary.projects.filter((project) => project.material);
   const day = dateKey(now || Date.now());
-  const todayIds = state.todayProjects?.day === day ? state.todayProjects.ids : [];
+  const todayIds = todayProjectIds(state, lang, day);
   const activeProjects = all.filter((project) => todayIds.includes(project.id));
   const selectedLanguages = state.studyLanguages ?? [state.profile.lang];
   const certification = examBlueprint(state.profile);
@@ -422,21 +427,20 @@ export default function App() {
   const personalSeconds = personalStudy
     ? Math.floor(personalElapsed(personalStudy, timerNow || now) / 1000)
     : 0;
-  const personalProject = materials.find(
-    (p) => p.id === personalStudy?.projectId,
-  );
+  const personalProject = personalStudy
+    ? materialsFor(state, personalStudy.lang).projects.find((p) => p.id === personalStudy.projectId)
+    : undefined;
   const formatDuration = (seconds: number) =>
     Math.floor(seconds / 60)
       .toString()
       .padStart(2, "0") +
     ":" +
     (seconds % 60).toString().padStart(2, "0");
-  const personalMaterials = all;
   const sessions = state.completed;
-  const today = sessions.filter((s) => dateKey(s.date) === dateKey(now));
+  const today = sessions.filter((s) => dateKey(s.date) === day);
   const todayMinutes = today.reduce((a, s) => a + sessionMinutes(s), 0);
   const week = Array.from({ length: 7 }, (_, i) => {
-    const day = new Date(now - (6 - i) * 86400000);
+    const day = new Date((now || Date.now()) - (6 - i) * 86400000);
     const entries = sessions.filter((s) => dateKey(s.date) === dateKey(day));
     return {
       day: dateKey(day).slice(5),
@@ -471,12 +475,7 @@ export default function App() {
   const sourceSeconds = target ? Math.floor(
     ((state.spentMs?.[target.chunk.id] ?? 0) + (!paused && started ? Math.max(0, timerNow - started) : 0)) / 1000,
   ) : 0;
-  const detail = materials.find(
-    (p) => p.id === projectId,
-  );
-  const libraryItems = materials.filter(
-    (p) => p.lang === (libraryLang ?? state.profile.lang),
-  );
+  const detail = all.find((p) => p.id === projectId);
   const readingWords =
     target?.project.id === "economy" &&
     target.chunk.skill === "독해" &&
@@ -491,7 +490,6 @@ export default function App() {
         )
       : [];
   const selectedWord = state.words.find((w) => w.id === review);
-  const lang = state.profile.lang;
   const quiz =
     activity?.choices ??
     (target?.project.lang === "fr" &&
@@ -569,14 +567,16 @@ export default function App() {
     setRepeat(false);
     setSpeed(1);
     setSurvey(false);
-    setStarted(!selected.project.material || openSource || !selected.project.url ? timestamp() : 0);
+    const time = timestamp();
+    setTimerNow(time);
+    setStarted(!selected.project.material || openSource || !selected.project.url ? time : 0);
     setWordTerm("");
     setWordMeaning("");
     setState((s) => {
       let next = event(
         {
           ...s,
-          paused: item.chunk.id,
+          pausedByLanguage: { ...s.pausedByLanguage, [item.project.lang]: item.chunk.id },
           generatedDrafts: selected.plan
             ? {
                 ...s.generatedDrafts,
@@ -588,7 +588,7 @@ export default function App() {
               }
             : s.generatedDrafts,
         },
-        s.positions[item.chunk.id] || s.paused === item.chunk.id
+        s.positions[item.chunk.id] || pausedChunkId(s, item.project.lang) === item.chunk.id
           ? "learning_resumed"
           : "learning_started",
         item.chunk.id,
@@ -598,10 +598,7 @@ export default function App() {
       return next;
     });
     go("learn");
-    if (openSource) {
-      setTimerNow(timestamp());
-      setSourceTimer(true);
-    }
+    if (openSource) setSourceTimer(true);
   }
 
   function showSourceTimer() {
@@ -631,7 +628,7 @@ export default function App() {
       event(
         {
           ...s,
-          paused: id,
+          pausedByLanguage: { ...s.pausedByLanguage, [target.project.lang]: id },
           spentMs: { ...s.spentMs, [id]: (s.spentMs?.[id] ?? 0) + elapsed },
         },
         exit ? "learning_abandoned" : "learning_paused",
@@ -685,8 +682,9 @@ export default function App() {
     }
     const next = position + 1;
     const id = target.chunk.id;
-    const elapsed = limit === next ? 0 : Math.max(0, timestamp() - started);
-    if (limit !== next) setStarted(timestamp());
+    const time = timestamp();
+    const elapsed = limit !== next && started && !paused ? Math.max(0, time - started) : 0;
+    if (limit !== next && started && !paused) setStarted(time);
     setState((s) => ({
       ...s,
       positions: { ...s.positions, [id]: next },
@@ -793,10 +791,13 @@ export default function App() {
   }
   function toggleToday(project: Project) {
     const today = dateKey(Date.now());
-    setState((s) => {
-      const ids = s.todayProjects?.day === today ? s.todayProjects.ids : [];
-      return { ...s, todayProjects: { day: today, ids: selector(ids, project.id) } };
-    });
+    setState((s) => updateLanguageMaterials(s, project.lang, (data) => ({
+      ...data,
+      todayProjects: {
+        day: today,
+        ids: selector(todayProjectIds(s, project.lang, today), project.id),
+      },
+    })));
   }
   function firstChunk(p: Project) {
     const done = new Set(sessions.map((s) => s.id));
@@ -1126,7 +1127,7 @@ export default function App() {
   const pendingPersonal = state.personalResume?.[lang];
 
   function startPersonal(
-    material: Pick<PersonalStudy, "projectId" | "title" | "lang" | "skill">,
+    material: PersonalResume,
     budgetMinutes = minutes,
   ) {
     const time = timestamp();
@@ -1136,20 +1137,19 @@ export default function App() {
     setState((s) => {
       if (s.personalStudy) return s;
       const pending = { ...s.personalResume };
-      if (
-        pending[material.lang]?.projectId === material.projectId &&
-        pending[material.lang]?.skill === material.skill
-      )
-        delete pending[material.lang];
+      const previous = pending[material.lang];
+      const resume = previous?.projectId === material.projectId &&
+        previous.skill === material.skill ? previous : undefined;
+      if (resume) delete pending[material.lang];
       return {
         ...s,
         personalResume: pending,
         personalStudy: {
           ...material,
-          id,
-          elapsedMs: 0,
+          id: resume?.id ?? id,
+          elapsedMs: resume?.elapsedMs ?? 0,
           startedAt: time,
-          budgetMinutes,
+          budgetMinutes: resume?.budgetMinutes ?? budgetMinutes,
         },
       };
     });
@@ -1175,25 +1175,34 @@ export default function App() {
   function finishPersonal(resumeLater: boolean) {
     if (!personalStudy) return;
     const time = timestamp();
-    const seconds = Math.floor(personalElapsed(personalStudy, time) / 1000);
-    setPersonalResult(seconds);
+    const elapsedMs = personalElapsed(personalStudy, time);
+    const seconds = Math.floor(elapsedMs / 1000);
+    if (!resumeLater) setPersonalResult(seconds);
     setState((s) => {
       if (s.personalStudy?.id !== personalStudy.id) return s;
+      if (resumeLater) {
+        const resume: PersonalResume = {
+          id: personalStudy.id,
+          projectId: personalStudy.projectId,
+          title: personalStudy.title,
+          lang: personalStudy.lang,
+          skill: personalStudy.skill,
+          budgetMinutes: personalStudy.budgetMinutes,
+          elapsedMs,
+        };
+        return {
+          ...s,
+          personalStudy: undefined,
+          personalResume: {
+            ...s.personalResume,
+            [personalStudy.lang]: resume,
+          },
+        };
+      }
       return event(
         {
           ...s,
           personalStudy: undefined,
-          personalResume: resumeLater
-            ? {
-                ...s.personalResume,
-                [personalStudy.lang]: {
-                  projectId: personalStudy.projectId,
-                  title: personalStudy.title,
-                  lang: personalStudy.lang,
-                  skill: personalStudy.skill,
-                },
-              }
-            : s.personalResume,
           completed: [
             ...s.completed,
             {
@@ -1214,9 +1223,8 @@ export default function App() {
     if (resumeLater) go("home");
   }
 
-  const pausedDraft = state.paused
-    ? state.generatedDrafts?.[state.paused]
-    : undefined;
+  const pausedId = pausedChunkId(state, lang);
+  const pausedDraft = pausedId ? state.generatedDrafts?.[pausedId] : undefined;
   const pausedProject = all.find((p) => p.id === pausedDraft?.projectId);
   const resume =
     pausedDraft && pausedProject
@@ -1229,7 +1237,7 @@ export default function App() {
           .flatMap((project) =>
             project.chunks.map((chunk) => ({ project, chunk })),
           )
-          .find((c) => c.chunk.id === state.paused);
+          .find((c) => c.chunk.id === pausedId);
   const card = (
     p: Project,
     library = false,
@@ -1265,13 +1273,16 @@ export default function App() {
             <button
               className={
                 "icon-button save " +
-                (state.saved.includes(p.id) ? "selected" : "")
+                (languageLibrary.saved.includes(p.id) ? "selected" : "")
               }
               aria-label={
-                state.saved.includes(p.id) ? "저장 취소" : "콘텐츠 저장"
+                languageLibrary.saved.includes(p.id) ? "저장 취소" : "콘텐츠 저장"
               }
               onClick={() =>
-                setState((s) => ({ ...s, saved: selector(s.saved, p.id) }))
+                setState((s) => updateLanguageMaterials(s, p.lang, (data) => ({
+                  ...data,
+                  saved: selector(data.saved, p.id),
+                })))
               }
             >
               <Bookmark size={19} />
@@ -1360,6 +1371,23 @@ export default function App() {
       </article>
     );
   };
+  const languageSwitch = selectedLanguages.length > 1 && (
+    <div className="language-switch" role="group" aria-label="학습 언어 전환">
+      {selectedLanguages.map((language) => (
+        <button
+          key={language}
+          type="button"
+          aria-pressed={lang === language}
+          onClick={() => {
+            setState((s) => switchStudyLanguage(s, language));
+            setTopic("전체");
+          }}
+        >
+          {languages[language]}
+        </button>
+      ))}
+    </div>
+  );
   const isFlashcard = !!activity?.word && target?.chunk.skill === "어휘";
   const PracticePanel = isFlashcard ? "details" : "div";
   return (
@@ -1407,21 +1435,7 @@ export default function App() {
             </p>
             <div className="between home-language">
               <h1>{greeting[lang]}</h1>
-              <div className="language-switch" role="group" aria-label="학습 언어 전환">
-                {selectedLanguages.map((language) => (
-                  <button
-                    key={language}
-                    type="button"
-                    aria-pressed={lang === language}
-                    onClick={() => {
-                      setState((s) => switchStudyLanguage(s, language));
-                      setLibraryLang(null);
-                    }}
-                  >
-                    {languages[language]}
-                  </button>
-                ))}
-              </div>
+              {languageSwitch}
               <Button variant="ghost" onClick={() => beginOnboarding()}>
                 언어 관리
               </Button>
@@ -1560,7 +1574,7 @@ export default function App() {
                 icon={Play}
                 title="이어서 공부하기"
                 value={resume.chunk.title}
-                onClick={() => start(resume)}
+                onClick={() => start(resume, false, Boolean(resume.project.material && resume.project.url))}
               />
             )}
             <SettingsRow
@@ -1995,6 +2009,7 @@ export default function App() {
             "나의 커리큘럼",
             languageLabels[lang] + " · " + state.profile.level,
           )}
+          {languageSwitch}
           <section className="card curriculum-banner">
             <div className="eyebrow">
               <Globe2 size={17} /> 장기 목표
@@ -2032,47 +2047,14 @@ export default function App() {
               목표와 학습 계획 수정
             </Button>
           </section>
-          <div className="lower-heading">
-            <h2>16주 로드맵</h2>
-            <p>
-              학습 기간은 진행을 돕는 기준이며 특정 수준 도달을 보장하지 않아요.
-            </p>
-          </div>
-          <div className="roadmap">
-            {[
-              "기초 역량 보완",
-              "실제 콘텐츠 이해",
-              "표현 및 응용 능력 강화",
-              "종합 학습 및 역량 점검",
-            ].map((item, i) => (
-              <article
-                className="timeline-stage"
-                key={i}
-                aria-current={i === 0 ? "step" : undefined}
-              >
-                <span className="period">
-                  {i * 4 + 1}~{i * 4 + 4}주
-                </span>
-                <h3>{item}</h3>
-                <p>
-                  {[
-                    "핵심 어휘와 문장 구조",
-                    "뉴스 문단 및 듣기",
-                    "요약과 의견 표현",
-                    "복습과 종합 적용",
-                  ][i]}
-                </p>
-              </article>
-            ))}
-          </div>
           <section className="stack">
             <div className="between">
               <h2>나의 자료</h2>
               {link("자료 추가", () => go("upload"))}
             </div>
-            {materials.length ? (
+            {all.length ? (
               <div className="grid-two">
-                {materials.map((p) => card(p, true, "curriculum"))}
+                {all.map((p) => card(p, true, "curriculum"))}
               </div>
             ) : (
               <p>추가한 자료가 여기에 표시돼요.</p>
@@ -2690,6 +2672,7 @@ export default function App() {
       {page === "library" && (
         <>
           {heading("라이브러리", "내가 좋아하는 콘텐츠로 공부해요.")}
+          {languageSwitch}
           <section className="library-tools stack">
             <Button variant="outline" onClick={() => go("upload")}>
               <Plus size={17} /> 나의 자료 추가
@@ -2726,22 +2709,6 @@ export default function App() {
               <summary>상세 필터</summary>
               <div className="filters">
                 <label>
-                  언어
-                  <select
-                    value={libraryLang ?? lang}
-                    onChange={(e) => {
-                      setLibraryLang(e.target.value as Lang);
-                      setTopic("전체");
-                    }}
-                  >
-                    {Object.entries(languages).map(([key, value]) => (
-                      <option key={key} value={key}>
-                        {value}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
                   난이도
                   <select
                     value={level}
@@ -2772,7 +2739,7 @@ export default function App() {
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
                   >
-                    {["전체", ...new Set(libraryItems.map((p) => p.topic))].map(
+                    {["전체", ...new Set(all.map((p) => p.topic))].map(
                       (x) => (
                         <option key={x}>{x}</option>
                       ),
@@ -2816,7 +2783,7 @@ export default function App() {
             </details>
           </section>
           <div className="grid-two">
-            {libraryItems
+            {all
               .filter(
                 (p) =>
                   (type === "전체" || p.type === type) &&
@@ -2825,14 +2792,14 @@ export default function App() {
                   (!maxTime || minutesFor(p) <= maxTime) &&
                   (skillFilter === "전체" ||
                     p.chunks.some((c) => c.skill === skillFilter)) &&
-                  (!savedFilter || state.saved.includes(p.id)) &&
+                  (!savedFilter || languageLibrary.saved.includes(p.id)) &&
                   (p.title + p.topic + p.source)
                     .toLowerCase()
                     .includes(search.toLowerCase()),
               )
               .map((p) => card(p, true))}
           </div>
-          {!libraryItems.some(
+          {!all.some(
             (p) =>
               (type === "전체" || p.type === type) &&
               (level === "전체" || p.level === level) &&
@@ -2840,7 +2807,7 @@ export default function App() {
               (!maxTime || minutesFor(p) <= maxTime) &&
               (skillFilter === "전체" ||
                 p.chunks.some((c) => c.skill === skillFilter)) &&
-              (!savedFilter || state.saved.includes(p.id)) &&
+              (!savedFilter || languageLibrary.saved.includes(p.id)) &&
               (p.title + p.topic + p.source)
                 .toLowerCase()
                 .includes(search.toLowerCase()),
@@ -2919,7 +2886,7 @@ export default function App() {
           ) : personalSkill ? (
             <>
               <h2>어떤 자료로 공부할까요?</h2>
-              {personalMaterials.map((project) => (
+              {all.map((project) => (
                 <Button
                   className="personal-material"
                   key={project.id}
@@ -2939,7 +2906,7 @@ export default function App() {
                   {project.title}
                 </Button>
               ))}
-              {!personalMaterials.length && (
+              {!all.length && (
                 <p className="soft">현재 학습 언어로 추가한 자료가 없어요.</p>
               )}
               <Button variant="ghost" onClick={() => go("upload")}>
@@ -3037,13 +3004,17 @@ export default function App() {
               <Button onClick={() => {
                 const today = dateKey(Date.now());
                 setState((s) => {
-                  if (s.custom.some((p) => p.id === analysis.id)) return s;
-                  const ids = s.todayProjects?.day === today ? s.todayProjects.ids : [];
-                  return {
-                    ...s,
-                    custom: [...s.custom, analysis],
-                    todayProjects: { day: today, ids: [...ids, analysis.id] },
-                  };
+                  return updateLanguageMaterials(s, analysis.lang, (data) => {
+                    if (data.projects.some((p) => p.id === analysis.id)) return data;
+                    return {
+                      ...data,
+                      projects: [...data.projects, analysis],
+                      todayProjects: {
+                        day: today,
+                        ids: [...todayProjectIds(s, analysis.lang, today), analysis.id],
+                      },
+                    };
+                  });
                 });
                 setAnalysis(null);
                 setMaterial("");
@@ -3062,14 +3033,9 @@ export default function App() {
           {heading("나의 성장", "작은 시간이 모여 실력이 되고 있어요.")}
           <div className="stat-grid">
             {[
+              ["오늘", displayMinutes(todayMinutes) + "분"],
               ["최근 7일", displayMinutes(weekMinutes) + "분"],
               ["완료한 학습", sessions.length + "개"],
-              [
-                "완료 프로젝트",
-                materials.filter(
-                  (p) => projectProgress(p, state) === 100,
-                ).length + "개",
-              ],
             ].map(([name, value]) => (
               <div key={name} className="card stat">
                 <p>{name}</p>
