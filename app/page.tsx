@@ -76,7 +76,7 @@ import type {
 
 const nav = [
   ["home", "홈", House],
-  ["study", "학습", LibraryBig],
+  ["study", "라이브러리", LibraryBig],
   ["growth", "성장", ChartNoAxesCombined],
   ["my", "MY", UserRound],
 ] as const;
@@ -131,7 +131,6 @@ const supabase =
     : null;
 let speechToken = 0;
 const storeKey = "2c2-study-v1";
-const visitedKey = "2c2-visited";
 const local = (key: string) => {
   try {
     return JSON.parse(localStorage.getItem(key) || "null") as State | null;
@@ -156,12 +155,10 @@ export default function App() {
   const [state, setState] = useState<State>(initial);
   const [hydrated, setHydrated] = useState(false);
   const [auth, setAuth] = useState<AuthSession | null>(null);
-  const [showLanding, setShowLanding] = useState(false);
-  const checkedFirstVisit = useRef(false);
   const [requestedPage, setPage] = useState("home");
-  const page = requestedPage === "home" || requestedPage === "auth" || auth
+  const page = requestedPage === "auth" || auth
     ? requestedPage
-    : hydrated ? "account-required" : "loading";
+    : hydrated ? "landing" : "loading";
   const [minutes, setMinutes] = useState(5);
   const [customTime, setCustomTime] = useState(false);
   const [target, setTarget] = useState<Target | null>(null);
@@ -238,17 +235,6 @@ export default function App() {
         result = data?.snapshot as State | null;
       }
       if (!active || current !== revision) return;
-      if (!checkedFirstVisit.current) {
-        checkedFirstVisit.current = true;
-        let visited = false;
-        try {
-          visited = localStorage.getItem(visitedKey) === "1" ||
-            localStorage.getItem(storeKey) !== null;
-          localStorage.setItem(visitedKey, "1");
-        } catch {}
-        if (!session && !visited && !location.hash) setShowLanding(true);
-      }
-      if (session) setShowLanding(false);
       if (!session && syncUser.current) {
         setSourceTimer(false);
         setTarget(null);
@@ -312,17 +298,13 @@ export default function App() {
           : "home",
       );
     };
-    const restoreRoute = () => {
-      setShowLanding(false);
-      hash();
-    };
-    window.addEventListener("popstate", restoreRoute);
+    window.addEventListener("popstate", hash);
     window.addEventListener("online", sync);
     window.addEventListener("offline", sync);
     hash();
     sync();
     return () => {
-      window.removeEventListener("popstate", restoreRoute);
+      window.removeEventListener("popstate", hash);
       window.removeEventListener("online", sync);
       window.removeEventListener("offline", sync);
     };
@@ -401,7 +383,7 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
-    if (hydrated && accountId && page === "home" && !showLanding) {
+    if (hydrated && accountId && page === "home") {
       const timer = setTimeout(
         () =>
           setState((s) =>
@@ -413,7 +395,7 @@ export default function App() {
       );
       return () => clearTimeout(timer);
     }
-  }, [hydrated, accountId, page, showLanding]);
+  }, [hydrated, accountId, page]);
 
   const lang = state.profile.lang;
   const languageLibrary = materialsFor(state, lang);
@@ -513,7 +495,6 @@ export default function App() {
     setSpeaking(false);
   }
   function go(route: string) {
-    setShowLanding(false);
     stopAudio();
     setSourceTimer(false);
     if (route === "notifications" && accountId) {
@@ -1057,7 +1038,6 @@ export default function App() {
       if (error) throw error;
       setPassword("");
       go("home");
-      setShowLanding(true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "로그아웃하지 못했어요.");
     } finally {
@@ -1391,7 +1371,6 @@ export default function App() {
       page={page}
       tabs={nav}
       navigate={go}
-      activeTab={page === "account-required" ? requestedPage : undefined}
     >
       {auth && offline && (
         <div className="notice">
@@ -1409,15 +1388,6 @@ export default function App() {
             <X size={16} />
           </button>
         </div>
-      )}
-      {page === "account-required" && (
-        <section className="card narrow stack">
-          <h1>로그아웃 사용시 저장되지 않습니다</h1>
-          <div className="button-row">
-            <Button onClick={() => openAuth(false)}>로그인하기</Button>
-            <Button variant="outline" onClick={() => openAuth(true)}>회원가입하기</Button>
-          </div>
-        </section>
       )}
       {page === "notifications" && (
         <>
@@ -1595,7 +1565,7 @@ export default function App() {
           </section>
         </>
       )}
-      {hydrated && page === "home" && showLanding && !auth && (
+      {page === "landing" && (
         <>
           <div className="landing-hero">
             <span className="eyebrow">
@@ -1791,7 +1761,7 @@ export default function App() {
       )}
       {page === "study" && (
         <>
-          {heading("학습", languages[lang])}
+          {heading("라이브러리", languages[lang])}
           {languageSwitch}
           <section className="card curriculum-banner">
             <h2>학습 설정</h2>
@@ -1943,7 +1913,7 @@ export default function App() {
                 {todayIds.includes(detail.id) ? "오늘의 프로젝트 선택됨" : "오늘의 프로젝트 선택"}
               </Button>
               <Button variant="ghost" onClick={() => go("study")}>
-                학습 탭으로 돌아가기
+                라이브러리로 돌아가기
               </Button>
             </div>
           </article>
