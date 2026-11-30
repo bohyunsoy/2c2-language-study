@@ -159,9 +159,14 @@ export default function App() {
   const [hydrated, setHydrated] = useState(false);
   const [auth, setAuth] = useState<AuthSession | null>(null);
   const [requestedPage, setPage] = useState("home");
-  const page = requestedPage === "auth" || auth
-    ? requestedPage
-    : hydrated ? "landing" : "loading";
+  const setup = auth ? state.initialSetup : undefined;
+  const page = setup === "preferences"
+    ? "onboarding"
+    : setup === "materials"
+      ? (requestedPage === "analysis" ? "analysis" : "upload")
+      : requestedPage === "auth" || auth
+        ? requestedPage
+        : hydrated ? "landing" : "loading";
   const [minutes, setMinutes] = useState(5);
   const [customTime, setCustomTime] = useState(false);
   const [target, setTarget] = useState<Target | null>(null);
@@ -226,15 +231,25 @@ export default function App() {
     let revision = 0;
     const update = async (session: AuthSession | null) => {
       if (!active) return;
+      if (session && syncUser.current === session.user.id) {
+        setAuth(session);
+        return;
+      }
       const current = ++revision;
       const stored = session ? local(storeKey + ":" + session.user.id) : null;
       let result = stored;
       if (session && !stored && supabase) {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from("learning_state")
           .select("snapshot")
           .eq("user_id", session.user.id)
           .maybeSingle();
+        if (!active || current !== revision) return;
+        if (error) {
+          setHydrated(true);
+          setMessage("학습 설정을 불러오지 못했어요. 연결을 확인하고 새로고침해 주세요.");
+          return;
+        }
         result = data?.snapshot as State | null;
       }
       if (!active || current !== revision) return;
@@ -255,9 +270,18 @@ export default function App() {
         setWordTerm("");
         setWordMeaning("");
       }
+      const nextState = result
+        ? migrateLanguageMaterials({ ...initial, ...result })
+        : { ...initial, initialSetup: "preferences" as const };
+      if (session && nextState.initialSetup === "preferences") {
+        setStep(0);
+        setProfile(defaultProfile);
+        setProfileDrafts({});
+        setLanguageDraft([]);
+      }
       syncUser.current = session?.user.id;
       setAuth(session);
-      setState(session ? migrateLanguageMaterials({ ...initial, ...result }) : initial);
+      setState(session ? nextState : initial);
       setHydrated(true);
     };
     if (supabase) {
@@ -843,13 +867,10 @@ export default function App() {
     setProfile(profileDrafts[language] ?? savedProfile(language));
   }
 
-  function beginOnboarding(fresh = false, startingStep = 0) {
-    const start = fresh
-      ? { ...defaultProfile, goals: [], topics: [] }
-      : savedProfile(state.profile.lang);
-    setProfile(start);
+  function beginOnboarding(startingStep = 0) {
+    setProfile(savedProfile(state.profile.lang));
     setProfileDrafts({});
-    setLanguageDraft(fresh ? [defaultProfile.lang] : selectedLanguages);
+    setLanguageDraft(selectedLanguages);
     setStep(startingStep);
     log("onboarding_started");
     go("onboarding");
@@ -876,6 +897,7 @@ export default function App() {
         {
           ...s,
           profile: current.profile,
+          initialSetup: s.initialSetup === "preferences" ? "materials" : s.initialSetup,
           studyLanguages: languageDraft,
           languageSettings: {
             ...s.languageSettings,
@@ -887,6 +909,11 @@ export default function App() {
         "onboarding_completed",
       );
     });
+    go(setup === "preferences" ? "upload" : "home");
+  }
+
+  function finishSetup() {
+    setState((s) => ({ ...s, initialSetup: "complete" }));
     go("home");
   }
 
@@ -1020,7 +1047,6 @@ export default function App() {
       if (result.error) throw result.error;
       if (!result.data.session)
         setMessage("이메일의 확인 링크를 누른 다음 로그인해 주세요.");
-      else if (register) beginOnboarding(true);
       else go("home");
     } catch (e) {
       setMessage((e as Error).message);
@@ -1678,8 +1704,9 @@ export default function App() {
       )}
       {page === "onboarding" && (
         <section className="card narrow">
-          <p className="muted">{step + 1} / 2 단계</p>
-          {progress(((step + 1) / 2) * 100)}
+          {setup === "preferences" && <p className="meta">초기 설정</p>}
+          <p className="muted">{step + 1} / {setup === "preferences" ? 3 : 2} 단계</p>
+          {progress(((step + 1) / (setup === "preferences" ? 3 : 2)) * 100)}
           {step === 0
             ? heading("어떤 언어를 배우고 싶나요?", "학습할 언어를 한 개 이상 고르세요.")
             : heading("학습 목표 설정", "언어별 목표 수준과 하루 학습 시간을 정하세요.")}
@@ -1748,16 +1775,20 @@ export default function App() {
           <div className="between wizard-buttons">
             <Button
               variant="outline"
-              onClick={() => (step ? setStep(0) : go("home"))}
+              onClick={() => {
+                if (step) setStep(0);
+                else if (setup === "preferences") void signOut();
+                else go("home");
+              }}
             >
-              <ChevronLeft size={17} />
-              이전
+              {(setup !== "preferences" || step > 0) && <ChevronLeft size={17} />}
+              {setup === "preferences" && step === 0 ? "로그아웃" : "이전"}
             </Button>
             <Button
               disabled={!languageDraft.length}
               onClick={() => (step === 0 ? setStep(1) : savePlan())}
             >
-              {step === 1 ? "학습 설정 저장" : "다음"}
+              {step === 1 && setup !== "preferences" ? "학습 설정 저장" : "다음"}
             </Button>
           </div>
         </section>
@@ -1769,7 +1800,7 @@ export default function App() {
           <section className="card curriculum-banner">
             <h2>학습 설정</h2>
             <p>목표 수준 {targetLevelFor(state.profile)} · 하루 {state.profile.daily}분</p>
-            <Button variant="outline" onClick={() => beginOnboarding(false, 1)}>
+            <Button variant="outline" onClick={() => beginOnboarding(1)}>
               학습 설정 수정
             </Button>
           </section>
@@ -2576,10 +2607,17 @@ export default function App() {
       )}
       {page === "upload" && (
         <section className="card narrow">
+          {setup === "materials" && (
+            <>
+              <p className="meta">초기 설정 · 3 / 3 단계</p>
+              {progress(100)}
+            </>
+          )}
           {heading(
-            "공부하고 싶은 자료가 있나요?",
+            setup === "materials" ? "나의 자료 추가" : "공부하고 싶은 자료가 있나요?",
             "원문으로 공부할 순서와 시간을 정해요.",
           )}
+          {setup === "materials" && languageSwitch}
           <div className="upload-modes">
             {[
               [ExternalLink, "링크 URL", "링크 입력"],
@@ -2636,6 +2674,11 @@ export default function App() {
             <Button disabled={busy} onClick={() => void analyze()}>
               {busy ? "학습 순서 준비 중…" : "학습 순서 만들기"}
             </Button>
+            {setup === "materials" && (
+              <Button variant="ghost" disabled={busy} onClick={finishSetup}>
+                나중에 추가하기
+              </Button>
+            )}
           </div>
         </section>
       )}
@@ -2658,7 +2701,7 @@ export default function App() {
               <Button onClick={() => {
                 const today = dateKey(Date.now());
                 setState((s) => {
-                  return updateLanguageMaterials(s, analysis.lang, (data) => {
+                  const saved = updateLanguageMaterials(s, analysis.lang, (data) => {
                     if (data.projects.some((p) => p.id === analysis.id)) return data;
                     return {
                       ...data,
@@ -2669,14 +2712,18 @@ export default function App() {
                       },
                     };
                   });
+                  return s.initialSetup === "materials"
+                    ? { ...saved, initialSetup: "complete" }
+                    : saved;
                 });
                 setAnalysis(null);
                 setMaterial("");
                 setMaterialTitle("");
                 setSourceUrl("");
                 setMaterialCategory("");
-                openProject(analysis.id);
-              }}>오늘의 프로젝트에 추가</Button>
+                if (setup === "materials") go("home");
+                else openProject(analysis.id);
+              }}>{setup === "materials" ? "자료 추가하고 시작하기" : "오늘의 프로젝트에 추가"}</Button>
               <Button variant="ghost" onClick={() => go("upload")}>자료 입력으로 돌아가기</Button>
             </div>
           </section>
@@ -2951,19 +2998,19 @@ export default function App() {
               icon={Globe2}
               title="나의 학습 언어"
               value={languages[lang]}
-              onClick={() => beginOnboarding(false, 0)}
+              onClick={() => beginOnboarding()}
             />
             <SettingsRow
               icon={Map}
               title="목표 수준"
               value={targetLevelFor(state.profile)}
-              onClick={() => beginOnboarding(false, 1)}
+              onClick={() => beginOnboarding(1)}
             />
             <SettingsRow
               icon={CalendarDays}
               title="하루 학습 목표 시간"
               value={state.profile.daily + "분"}
-              onClick={() => beginOnboarding(false, 1)}
+              onClick={() => beginOnboarding(1)}
             />
           </section>
           <section className="settings-group" aria-label="학습 도구">
