@@ -114,13 +114,6 @@ export type Word = {
   attempts: number;
   streak: number;
 };
-export type Slot = {
-  id: string;
-  title: string;
-  start: string;
-  end: string;
-  environment: number;
-};
 export type State = {
   profile: Profile;
   studyLanguages?: Lang[];
@@ -142,7 +135,6 @@ export type State = {
   completed: Session[];
   positions: Record<string, number>;
   words: Word[];
-  slots: Slot[];
   environment: number;
   events: { name: string; date: string; data?: unknown }[];
   paused?: string;
@@ -168,7 +160,6 @@ export const initial: State = {
   completed: [],
   positions: {},
   words: [],
-  slots: [],
   environment: 0,
   events: [],
 };
