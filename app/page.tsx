@@ -101,6 +101,7 @@ const titles: Record<string, string> = Object.fromEntries(
     ...nav,
     ...utilities,
     ["landing", "2C2 소개"],
+    ["notifications", "알림"],
     ["auth", "로그인 및 회원가입"],
     ["onboarding", "학습 계획 설정"],
     ["learn", "학습"],
@@ -218,6 +219,7 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [register, setRegister] = useState(true);
   const [review, setReview] = useState<string | null>(null);
+  const [reviewQueue, setReviewQueue] = useState<string[]>([]);
   const [revealed, setRevealed] = useState(false);
   const [slot, setSlot] = useState<Omit<Slot, "id">>({
     title: "",
@@ -229,6 +231,14 @@ export default function App() {
   const [survey, setSurvey] = useState(false);
   const pending = useRef<Promise<unknown>>(Promise.resolve());
   const [started, setStarted] = useState(0);
+  const [cloudFailure, setCloudFailure] = useState(false);
+  const [cloudUnread, setCloudUnread] = useState(false);
+  const [syncAttempt, setSyncAttempt] = useState(0);
+  const [sourceTimer, setSourceTimer] = useState(false);
+  const timerDialog = useRef<HTMLDialogElement>(null);
+  const [wordTerm, setWordTerm] = useState("");
+  const [wordMeaning, setWordMeaning] = useState("");
+  const syncUser = useRef<string | undefined>(undefined);
   const [now, setNow] = useState(0);
   const reduceMotion = useReducedMotion();
 
@@ -248,6 +258,7 @@ export default function App() {
         result = data?.snapshot as State | null;
       }
       if (!active) return;
+      syncUser.current = session?.user.id;
       setAuth(session);
       setState({ ...initial, ...result });
       setHydrated(true);
@@ -280,6 +291,7 @@ export default function App() {
       void navigator.serviceWorker.register("/sw.js").catch(() => {});
     const sync = () => setOffline(!navigator.onLine);
     const hash = () => {
+      setSourceTimer(false);
       const route = location.hash.slice(1);
       if (supabase && new URLSearchParams(route).get("error_code") === "otp_expired") {
         history.replaceState(null, "", location.pathname + "#auth");
@@ -305,33 +317,70 @@ export default function App() {
       window.removeEventListener("offline", sync);
     };
   }, []);
+  const accountId = auth?.user.id;
+  useEffect(() => {
+    let mark: string | null = null;
+    try {
+      if (accountId) mark = localStorage.getItem(storeKey + ":" + accountId + ":cloud-failed");
+    } catch {}
+    setCloudFailure(!!mark);
+    setCloudUnread(mark === "unread");
+  }, [accountId]);
+
   useEffect(() => {
     if (!hydrated) return;
+    const key = accountId ? storeKey + ":" + accountId : storeKey;
     try {
-      localStorage.setItem(
-        auth ? storeKey + ":" + auth.user.id : storeKey,
-        JSON.stringify(state),
-      );
+      localStorage.setItem(key, JSON.stringify(state));
     } catch {}
-    if (auth && supabase && !offline) {
-      const client = supabase;
-      const user_id = auth.user.id;
-      const timer = setTimeout(() => {
-        pending.current = pending.current
-          .then(async () => {
-            const { error } = await client
-              .from("learning_state")
-              .upsert({ user_id, snapshot: state });
-            if (error)
-              setMessage(
-                "클라우드 저장을 완료하지 못했어요. 이 기기에 학습 기록을 저장했어요.",
-              );
-          })
-          .catch(() => {});
-      }, 450);
-      return () => clearTimeout(timer);
-    }
-  }, [state, hydrated, auth, offline]);
+    if (!accountId || !supabase || offline) return;
+    const client = supabase;
+    const timer = setTimeout(() => {
+      pending.current = pending.current.then(async () => {
+        if (syncUser.current !== accountId) return;
+        let failed = false;
+        try {
+          const { error } = await client
+            .from("learning_state")
+            .upsert({ user_id: accountId, snapshot: state }, { onConflict: "user_id" });
+          failed = !!error;
+        } catch {
+          failed = true;
+        }
+        if (syncUser.current !== accountId) return;
+        const mark = key + ":cloud-failed";
+        try {
+          const previous = localStorage.getItem(mark);
+          if (failed) {
+            if (!previous) {
+              localStorage.setItem(mark, "unread");
+              setCloudUnread(true);
+            } else if (previous === "unread") {
+              setCloudUnread(true);
+            }
+          } else {
+            localStorage.removeItem(mark);
+            setCloudUnread(false);
+          }
+        } catch {
+          setCloudUnread(failed);
+        }
+        setCloudFailure(failed);
+      });
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [state, hydrated, accountId, offline, syncAttempt]);
+
+  useEffect(() => {
+    if (!sourceTimer) return;
+    const dialog = timerDialog.current;
+    dialog?.showModal();
+    const ticker = setInterval(() => setTimerNow(timestamp()), 250);
+    return () => {
+      clearInterval(ticker);
+      dialog?.close();
+    };
+  }, [sourceTimer]);
   useEffect(() => {
     const sync = () => setNow(Date.now());
     const first = setTimeout(sync, 0);
@@ -406,12 +455,22 @@ export default function App() {
       Date.parse(w.due) <=
         Math.max(now, ...state.words.map((w) => Date.parse(w.added))),
   );
-  const recommendations = todayRecommendations(all, state, minutes, state.environment, day);
+  const { items: recommendations, review: suggestReview } = todayRecommendations(all, state, minutes, state.environment, day);
+  const priorWords = state.words
+    .filter((word) => activeProjects.some((project) =>
+      word.id.startsWith(project.id) && sessions.some((session) =>
+        session.projectId === project.id && (!word.chunkId || session.id === word.chunkId),
+      ),
+    ))
+    .sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
   const recorded = target ? (state.positions[target.chunk.id] ?? 0) : 0;
   const position = target
     ? Math.min(recorded, target.chunk.activities.length - 1)
     : 0;
   const activity = target?.chunk.activities[position];
+  const sourceSeconds = target ? Math.floor(
+    ((state.spentMs?.[target.chunk.id] ?? 0) + (!paused && started ? Math.max(0, timerNow - started) : 0)) / 1000,
+  ) : 0;
   const detail = materials.find(
     (p) => p.id === projectId,
   );
@@ -452,6 +511,14 @@ export default function App() {
   }
   function go(route: string) {
     stopAudio();
+    setSourceTimer(false);
+    if (route === "notifications" && accountId) {
+      setCloudUnread(false);
+      try {
+        const mark = storeKey + ":" + accountId + ":cloud-failed";
+        if (localStorage.getItem(mark)) localStorage.setItem(mark, "read");
+      } catch {}
+    }
     setPage(route);
     setMessage("");
     history.pushState(
@@ -488,7 +555,7 @@ export default function App() {
       ),
     );
   }
-  function start(item: Target, accepted = false) {
+  function start(item: Target, accepted = false, openSource = false) {
     const draft = item.project.material ? undefined : state.generatedDrafts?.[item.chunk.id];
     const selected = item.plan ? item : draft ? { ...item, ...draft } : item;
     setTarget(selected);
@@ -502,7 +569,9 @@ export default function App() {
     setRepeat(false);
     setSpeed(1);
     setSurvey(false);
-    setStarted(timestamp());
+    setStarted(!selected.project.material || openSource || !selected.project.url ? timestamp() : 0);
+    setWordTerm("");
+    setWordMeaning("");
     setState((s) => {
       let next = event(
         {
@@ -529,12 +598,35 @@ export default function App() {
       return next;
     });
     go("learn");
+    if (openSource) {
+      setTimerNow(timestamp());
+      setSourceTimer(true);
+    }
+  }
+
+  function showSourceTimer() {
+    const time = timestamp();
+    setTimerNow(time);
+    if (!started || paused) {
+      setStarted(time);
+      setPaused(false);
+    }
+    setSourceTimer(true);
+  }
+
+  function saveMaterialWord(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!target || !wordTerm.trim() || !wordMeaning.trim()) return;
+    addWord({ title: wordTerm.trim(), word: wordTerm.trim(), text: "", note: wordMeaning.trim() }, target.project, target.chunk.id);
+    setWordTerm("");
+    setWordMeaning("");
+    setMessage("단어장에 저장했어요.");
   }
   function pause(exit: boolean) {
     if (!target) return;
     stopAudio();
     const id = target.chunk.id;
-    const elapsed = paused ? 0 : Math.max(0, timestamp() - started);
+    const elapsed = paused || !started ? 0 : Math.max(0, timestamp() - started);
     setState((s) =>
       event(
         {
@@ -546,17 +638,17 @@ export default function App() {
         id,
       ),
     );
+    setPaused(true);
     if (exit) go("home");
-    else setPaused(true);
   }
   function finish() {
     if (!target) return;
     const elapsed =
-      timestamp() - started + (state.spentMs?.[target.chunk.id] ?? 0);
+      (started && !paused ? Math.max(0, timestamp() - started) : 0) + (state.spentMs?.[target.chunk.id] ?? 0);
     const duration = Math.max(1, Math.round(elapsed / 60000));
     setSurvey((sessions.length + 1) % 3 === 0);
     setState((s) => {
-      const metrics = target.plan
+      const metrics = target.plan || target.project.material
         ? {
             seconds: Math.max(0, Math.floor(elapsed / 1000)),
             generated: target.plan,
@@ -664,7 +756,7 @@ export default function App() {
       input.onerror();
     }
   }
-  function addWord(a: NonNullable<typeof activity>, p: Project) {
+  function addWord(a: NonNullable<typeof activity>, p: Project, chunkId?: string) {
     if (!a.word) return;
     const term = a.word;
     setState((s) =>
@@ -676,6 +768,7 @@ export default function App() {
               ...s.words,
               {
                 id: p.id + term,
+                chunkId,
                 term,
                 meaning: a.note,
                 example: a.text,
@@ -985,10 +1078,10 @@ export default function App() {
       <ChevronRight size={16} />
     </button>
   );
-  const heading = (title: string, sub: string) => (
+  const heading = (title: string, sub?: string) => (
     <div className="page-heading">
       <h1>{title}</h1>
-      <p>{sub}</p>
+      {sub && <p>{sub}</p>}
     </div>
   );
   const playButton = (text: string, language: Lang = lang) => (
@@ -1025,9 +1118,10 @@ export default function App() {
         w.id === word.id ? reviewWord(w, correct) : w,
       ),
     }));
-    setReview(null);
+    setReview(reviewQueue[0] ?? null);
+    setReviewQueue(reviewQueue.slice(1));
     setRevealed(false);
-    setMessage("복습 결과에 맞춰 다음 복습 시간을 정했어요.");
+    if (!reviewQueue.length) setMessage("복습 결과에 맞춰 다음 복습 시간을 정했어요.");
   };
   const pendingPersonal = state.personalResume?.[lang];
 
@@ -1270,6 +1364,7 @@ export default function App() {
   const PracticePanel = isFlashcard ? "details" : "div";
   return (
     <AppShell
+      unread={cloudUnread}
       page={page}
       tabs={nav}
       navigate={go}
@@ -1292,6 +1387,18 @@ export default function App() {
           </button>
         </div>
       )}
+      {page === "notifications" && (
+        <>
+          {heading("알림")}
+          {cloudFailure ? (
+            <section className="card stack">
+              <h2>클라우드 저장 실패</h2>
+              <p>클라우드에 저장하지 못했어요. 이 기기에 학습 기록을 저장했어요.</p>
+              <Button variant="outline" disabled={offline} onClick={() => setSyncAttempt((attempt) => attempt + 1)}>다시 시도</Button>
+            </section>
+          ) : <p className="soft">새 알림이 없어요.</p>}
+        </>
+      )}
       {page === "home" && (
         <>
           <section className="welcome">
@@ -1305,14 +1412,12 @@ export default function App() {
                   <button
                     key={language}
                     type="button"
-                    role="switch"
-                    aria-checked={lang === language}
+                    aria-pressed={lang === language}
                     onClick={() => {
                       setState((s) => switchStudyLanguage(s, language));
                       setLibraryLang(null);
                     }}
                   >
-                    <span className="switch-track" aria-hidden="true" />
                     {languages[language]}
                   </button>
                 ))}
@@ -1393,7 +1498,7 @@ export default function App() {
           </section>
           <section className="recommend-card stack">
             <h2>지금 추천하는 학습</h2>
-            {recommendations.length ? recommendations.map(({ project, chunk }) => (
+            {recommendations.map(({ project, chunk }) => (
               <div className="between divided" key={chunk.id}>
                 <div>
                   <small>{project.title} · {chunk.minutes}분</small>
@@ -1401,9 +1506,29 @@ export default function App() {
                 </div>
                 <Button variant="outline" onClick={() => start({ project, chunk }, true)}>단계 열기</Button>
               </div>
-            )) : <p className="muted">{activeProjects.length
+            ))}
+            {!recommendations.length && !suggestReview && <p className="muted">{activeProjects.length
               ? "시간과 환경에 맞는 다음 단계가 없어요."
               : "오늘 공부할 프로젝트를 선택해 주세요."}</p>}
+            {suggestReview && (
+              <>
+                <p className="muted">{recommendations.length
+                  ? "설정 시간보다 긴 단계만 남아 있어요. 현재 환경에 맞는 단계예요."
+                  : "현재 환경에서 할 수 있는 다음 단계가 없어요."}</p>
+                <div className="between divided">
+                  <div>
+                    <h3>이전 단계들의 단어 복습하기</h3>
+                    <small>{priorWords.length ? "저장한 표현 " + priorWords.length + "개" : "이전 단계에서 저장한 표현이 없어요."}</small>
+                  </div>
+                  <Button variant="outline" onClick={() => {
+                    go("words");
+                    setReview(priorWords[0]?.id ?? null);
+                    setReviewQueue(priorWords.slice(1).map((word) => word.id));
+                    setRevealed(false);
+                  }}>단어장 열기</Button>
+                </div>
+              </>
+            )}
           </section>
           <section className="home-extras">
             <h2>나의 학습</h2>
@@ -1979,6 +2104,14 @@ export default function App() {
                   target="_blank"
                   rel="noreferrer"
                   href={detail.url}
+                  onClick={() => {
+                    const chunk = firstChunk(detail);
+                    if (chunk) start({ project: detail, chunk }, false, true);
+                    else {
+                      startPersonal({ projectId: detail.id, title: detail.title, lang: detail.lang, skill: detail.chunks[0]?.skill ?? "독해" });
+                      go("personal");
+                    }
+                  }}
                 >
                   원문 열기 <ExternalLink size={15} />
                 </a>
@@ -2064,11 +2197,8 @@ export default function App() {
         <section className="card stack">
           {heading(target.chunk.title, target.project.title + " · " + target.chunk.minutes + "분")}
           <p>{activity.note}</p>
-          {target.chunk.minutes === 2 && target.project.chunks.some((step) => step.id === target.chunk.id && step.minutes > 2) && (
-            <p className="muted">2분 동안 짧은 구간이나 예시 하나에 집중하세요.</p>
-          )}
           {target.project.url && (
-            <a className="secondary" href={target.project.url} target="_blank" rel="noreferrer">
+            <a className="secondary" href={target.project.url} target="_blank" rel="noreferrer" onClick={showSourceTimer}>
               원문 열기 <ExternalLink size={15} />
             </a>
           )}
@@ -2078,10 +2208,43 @@ export default function App() {
               <div className="material-original">{target.project.material.text}</div>
             </details>
           )}
+          <details>
+            <summary>단어장에 표현 추가</summary>
+            <form className="stack" onSubmit={saveMaterialWord}>
+              <label>단어 또는 표현<input required value={wordTerm} onChange={(e) => setWordTerm(e.target.value)} /></label>
+              <label>뜻<input required value={wordMeaning} onChange={(e) => setWordMeaning(e.target.value)} /></label>
+              <Button variant="outline" type="submit">단어장에 저장</Button>
+            </form>
+          </details>
           <div className="button-row">
+            {!!started && <Button variant="outline" onClick={showSourceTimer}>타이머 열기</Button>}
             <Button onClick={finish}>이 단계 완료</Button>
             <Button variant="ghost" onClick={() => pause(true)}>나중에 이어서 하기</Button>
           </div>
+          {sourceTimer && (
+            <dialog
+              className="source-timer card stack"
+              ref={timerDialog}
+              aria-label="원문 학습 타이머"
+              onCancel={(e) => {
+                e.preventDefault();
+                pause(false);
+                setSourceTimer(false);
+              }}
+            >
+              <div className="soft personal-clock">
+                <h2>{target.project.title}</h2>
+                <output aria-label="남은 학습 시간">{formatDuration(Math.max(0, target.chunk.minutes * 60 - sourceSeconds))}</output>
+                <p>{paused ? "일시정지 중" : sourceSeconds >= target.chunk.minutes * 60 ? "설정 시간 도달 · 계속 기록 중" : "남은 시간"}</p>
+                <small>공부한 시간 {formatDuration(sourceSeconds)}</small>
+              </div>
+              <div className="study-methods">
+                <Button variant="outline" onClick={() => paused ? showSourceTimer() : pause(false)}>{paused ? "계속하기" : "잠시 멈추기"}</Button>
+                <Button variant="outline" onClick={() => pause(true)}>나중에 이어하기</Button>
+                <Button onClick={finish}>학습 종료</Button>
+              </div>
+            </dialog>
+          )}
         </section>
       )}
       {page === "learn" && target && !target.project.material && activity && (
@@ -2726,7 +2889,9 @@ export default function App() {
                 <small>공부한 시간 {formatDuration(personalSeconds)}</small>
               </div>
               {personalProject?.url && (
-                <a href={personalProject.url} target="_blank" rel="noreferrer">
+                <a href={personalProject.url} target="_blank" rel="noreferrer" onClick={() => {
+                  if (!running) togglePersonalTimer();
+                }}>
                   내 자료 원문 열기
                 </a>
               )}
@@ -3067,6 +3232,7 @@ export default function App() {
                 disabled={!due.length}
                 onClick={() => {
                   setReview(due[0].id);
+                  setReviewQueue([]);
                   setRevealed(false);
                 }}
               >
@@ -3130,6 +3296,7 @@ export default function App() {
                   variant="outline"
                   onClick={() => {
                     setReview(w.id);
+                    setReviewQueue([]);
                     setRevealed(false);
                     window.scrollTo(0, 0);
                   }}
@@ -3230,7 +3397,7 @@ export default function App() {
                 Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
               const minutes =
                 (toMinutes(s.end) - toMinutes(s.start) + 1440) % 1440;
-              const pick = todayRecommendations(all, state, minutes, s.environment, day)[0];
+              const pick = todayRecommendations(all, state, minutes, s.environment, day).items[0];
               return (
                 <article className="card stack" key={s.id}>
                   <div className="between">

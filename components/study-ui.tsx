@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import {
   ArrowLeft,
   Bookmark,
+  Bell,
   Check,
   ChevronRight,
   CircleUserRound,
@@ -21,12 +22,14 @@ export function AppShell({
   tabs,
   navigate,
   activeTab,
+  unread,
   children,
 }: {
   page: string;
   tabs: readonly Tab[];
   navigate: (page: string) => void;
   activeTab?: string;
+  unread?: boolean;
   children: ReactNode;
 }) {
   const active = ["learn", "finish"].includes(page)
@@ -35,7 +38,7 @@ export function AppShell({
       ? "curriculum"
       : ["upload", "analysis"].includes(page)
         ? "library"
-        : ["words", "settings", "schedule", "auth"].includes(page)
+        : ["words", "settings", "schedule", "auth", "notifications"].includes(page)
           ? "my"
           : page;
   return (
@@ -48,13 +51,23 @@ export function AppShell({
         >
           2C2.
         </button>
-        <button
-          className="icon-button"
-          onClick={() => navigate("my")}
-          aria-label="프로필"
-        >
-          <CircleUserRound size={21} />
-        </button>
+        <div className="topbar-actions">
+          <button
+            className="icon-button notification-button"
+            onClick={() => navigate("notifications")}
+            aria-label={unread ? "알림, 읽지 않은 알림 있음" : "알림"}
+          >
+            <Bell size={20} />
+            {unread && <span className="notification-dot" aria-hidden="true" />}
+          </button>
+          <button
+            className="icon-button"
+            onClick={() => navigate("my")}
+            aria-label="프로필"
+          >
+            <CircleUserRound size={21} />
+          </button>
+        </div>
       </header>
       <main key={page} className="main" id="main">
         {children}

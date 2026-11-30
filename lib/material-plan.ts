@@ -78,12 +78,15 @@ export function materialProject(input: {
 export function todayRecommendations(projects: Project[], state: State, minutes: number, environment: number, day: string) {
   const ids = state.todayProjects?.day === day ? state.todayProjects.ids : [];
   const completed = new Set(state.completed.map((item) => item.id));
-  return ids.flatMap((id) => {
+  const next = ids.flatMap((id) => {
     const project = projects.find((item) => item.id === id);
     const chunk = project?.chunks.find((step) => !completed.has(step.id));
-    if (!project || !chunk || chunk.environment > environment) return [];
-    if (chunk.minutes <= minutes) return [{ project, chunk }];
-    if (minutes === 2) return [{ project, chunk: { ...chunk, minutes: 2 } }];
-    return [];
-  }).sort((a, b) => b.chunk.minutes - a.chunk.minutes);
+    return project && chunk ? [{ project, chunk }] : [];
+  });
+  const review = next.length > 0 && next.every(({ chunk }) => chunk.minutes > minutes);
+  const items = next.filter(({ chunk }) =>
+    chunk.environment <= environment && (review || chunk.minutes <= minutes),
+  );
+  if (!review) items.sort((a, b) => b.chunk.minutes - a.chunk.minutes);
+  return { items, review };
 }

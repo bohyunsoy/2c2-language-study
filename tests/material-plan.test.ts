@@ -19,11 +19,21 @@ test("recommendations respect daily selection, environment, time and the next un
   const a = materialProject({ id: "a", title: "영상", lang: "fr", level: "B1", text: "" }, standardPlan("영상"));
   const b = materialProject({ id: "b", title: "교재", lang: "fr", level: "B1", text: "" }, standardPlan("문법교재"));
   const state = { ...initial, todayProjects: { day, ids: ["a", "b"] } };
-  assert.deepEqual(todayRecommendations([a,b], state, 5, 0, day).map(({ project }) => project.id), ["b"]);
-  assert.equal(todayRecommendations([a,b], state, 5, 1, "2026-12-01").length, 0);
+  assert.deepEqual(todayRecommendations([a,b], state, 5, 0, day).items.map(({ project }) => project.id), ["b"]);
+  assert.equal(todayRecommendations([a,b], state, 5, 1, "2026-12-01").items.length, 0);
   const first = a.chunks[0];
   const completed = [{ id: first.id, projectId: a.id, title: first.title, skill: first.skill, minutes: 2, date }];
-  const next = todayRecommendations([a,b], { ...state, completed }, 2, 1, day);
-  assert.equal(next[0].chunk.id, a.chunks[1].id);
-  assert.equal(next[0].chunk.minutes, 2);
+  const mixed = todayRecommendations([a, b], { ...state, completed }, 2, 1, day);
+  assert.equal(mixed.review, false);
+  assert.equal(mixed.items[0].project.id, b.id);
+
+  const onlyVideo = { ...state, completed, todayProjects: { day, ids: [a.id] } };
+  const next = todayRecommendations([a, b], onlyVideo, 2, 1, day);
+  assert.equal(next.review, true);
+  assert.equal(next.items[0].chunk.id, a.chunks[1].id);
+  assert.equal(next.items[0].chunk.minutes, 3);
+
+  const quiet = todayRecommendations([a, b], onlyVideo, 2, 0, day);
+  assert.equal(quiet.review, true);
+  assert.deepEqual(quiet.items, []);
 });

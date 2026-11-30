@@ -89,6 +89,7 @@ export type PersonalStudy = {
 };
 export type Word = {
   id: string;
+  chunkId?: string;
   term: string;
   meaning: string;
   example: string;
@@ -915,7 +916,7 @@ export function complete(
   chunk: Chunk,
   minutes: number,
   date = new Date().toISOString(),
-  metrics?: { seconds: number; generated: StudyPlan },
+  metrics?: { seconds: number; generated?: StudyPlan },
 ): State {
   if (state.completed.some((s) => s.id === chunk.id)) return state;
   const words = chunk.activities

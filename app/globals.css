@@ -1187,12 +1187,52 @@ textarea {
 }
 
 .home-language { flex-wrap: wrap; }
-.language-switch { display: flex; flex-wrap: wrap; gap: 8px; }
-.language-switch button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 14px; }
-.switch-track { width: 34px; height: 20px; border-radius: 20px; background: #ddd; padding: 3px; display: inline-flex; }
-.switch-track::after { content: ""; width: 14px; height: 14px; background: white; border-radius: 50%; }
-.language-switch [aria-checked="true"] .switch-track { background: #111; justify-content: flex-end; }
 .material-steps { padding: 0; margin: 0; list-style: none; }
 .material-steps li { display: grid; grid-template-columns: 2rem 1fr auto; align-items: start; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); }
 .material-steps p { color: var(--body-muted); font-size: 14px; }
 .material-original { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; }
+
+.language-switch {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  gap: 2px;
+  padding: 4px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+}
+.language-switch button {
+  display: block;
+  flex: none;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+.language-switch button[aria-pressed="true"] {
+  color: var(--white);
+  background: var(--ink);
+}
+.language-switch button:focus-visible { outline-offset: -2px; }
+.topbar-actions { display: flex; align-items: center; }
+.notification-button { position: relative; }
+.notification-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c82333;
+}
+.source-timer {
+  margin: auto;
+  width: min(calc(100% - 28px), 440px);
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  color: var(--ink);
+  background: var(--white);
+}
+.source-timer::backdrop { background: rgb(0 0 0 / 65%); }
+.source-timer .study-methods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.source-timer .study-methods button { width: 100%; }
