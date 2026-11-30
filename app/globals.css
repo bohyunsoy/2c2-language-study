@@ -736,33 +736,6 @@ summary {
   margin-inline: auto;
 }
 
-.roadmap {
-  display: grid;
-  gap: 5px;
-}
-.timeline-stage {
-  position: relative;
-  padding: 13px 14px 13px 90px;
-  min-height: 72px;
-  border-left: 2px solid var(--border);
-  border-radius: 0 12px 12px 0;
-}
-.timeline-stage[aria-current] {
-  border-color: var(--accent);
-  background: var(--accent-subtle);
-}
-.timeline-stage .period {
-  position: absolute;
-  left: 13px;
-  top: 13px;
-  color: var(--body-muted);
-  font-size: 13px;
-}
-.timeline-stage p {
-  margin-top: 4px;
-  color: var(--body-muted);
-  font-size: 13px;
-}
 .curriculum-banner {
   background: var(--surface);
   border: 0;

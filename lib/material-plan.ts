@@ -1,3 +1,4 @@
+import { todayProjectIds } from "./learning";
 import type { Lang, Project, Skill, State } from "./learning";
 
 type Step = readonly [title: string, instruction: string, skill: Skill, minutes: number, environment: number];
@@ -76,7 +77,7 @@ export function materialProject(input: {
 }
 
 export function todayRecommendations(projects: Project[], state: State, minutes: number, environment: number, day: string) {
-  const ids = state.todayProjects?.day === day ? state.todayProjects.ids : [];
+  const ids = todayProjectIds(state, state.profile.lang, day);
   const completed = new Set(state.completed.map((item) => item.id));
   const next = ids.flatMap((id) => {
     const project = projects.find((item) => item.id === id);
