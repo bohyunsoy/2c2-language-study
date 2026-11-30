@@ -21,18 +21,16 @@ export function AppShell({
   page,
   tabs,
   navigate,
-  activeTab,
   unread,
   children,
 }: {
   page: string;
   tabs: readonly Tab[];
   navigate: (page: string) => void;
-  activeTab?: string;
   unread?: boolean;
   children: ReactNode;
 }) {
-  const active = ["learn", "finish", "personal"].includes(page)
+  const active = ["landing", "learn", "finish", "personal"].includes(page)
     ? "home"
     : ["project", "upload", "analysis"].includes(page)
       ? "study"
@@ -75,7 +73,7 @@ export function AppShell({
           <button
             key={key}
             onClick={() => navigate(key)}
-            aria-current={(activeTab ?? active) === key ? "page" : undefined}
+            aria-current={active === key ? "page" : undefined}
           >
             <Icon size={21} strokeWidth={1.75} />
             <span>{label}</span>
