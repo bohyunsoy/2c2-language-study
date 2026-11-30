@@ -11,8 +11,19 @@ export const exams = {
   es: { name: "DELE", levels: cefr },
 } satisfies Record<Lang, { name: string; levels: string[] }>;
 
+export function targetLevels(lang: Lang) {
+  return lang === "ja" ? jlptLevels : cefr;
+}
+
 export function levelOptions(lang: Lang) {
-  return ["완전 초보", ...(lang === "ja" ? jlptLevels : cefr), "잘 모르겠어요"];
+  return ["완전 초보", ...targetLevels(lang), "잘 모르겠어요"];
+}
+
+export function targetLevelFor(profile: Profile) {
+  const levels = targetLevels(profile.lang);
+  return [profile.targetLevel, examBlueprint(profile)?.level, profile.level]
+    .find((level): level is string => level !== undefined && levels.includes(level))
+    ?? levels[0];
 }
 
 export function normalizeProfile(profile: Profile): Profile {

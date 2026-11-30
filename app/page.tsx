@@ -8,16 +8,9 @@ import {
   SettingsRow,
   TimeOptionCard,
 } from "../components/study-ui";
-import {
-  certificationGoal,
-  examBlueprint,
-  exams,
-  levelOptions,
-  normalizeProfile,
-} from "../lib/exams";
+import { normalizeProfile, targetLevelFor, targetLevels } from "../lib/exams";
 import type { StudyPlan } from "../lib/adaptive-study";
 import { materialProject, materialSteps, standardPlan, todayRecommendations, type MaterialCategory, type MaterialPlan } from "../lib/material-plan";
-import { difficultyFor, examReferences } from "../lib/exams";
 import { Button } from "../components/ui/button";
 import { useEffect, useState, useRef } from "react";
 import {
@@ -44,9 +37,6 @@ import {
   Globe2,
   ExternalLink,
   X,
-  Newspaper,
-  Film,
-  Coffee,
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { createClient } from "@supabase/supabase-js";
@@ -57,11 +47,8 @@ import {
   defaultProfile,
   environments,
   frenchWords,
-  goals,
   initial,
   languages,
-  methods,
-  patterns,
   projectProgress,
   personalElapsed,
   pausedChunkId,
@@ -73,7 +60,6 @@ import {
   replan,
   reviewWord,
   skills,
-  topics,
 } from "../lib/learning";
 import type {
   Project,
@@ -105,7 +91,6 @@ const titles: Record<string, string> = Object.fromEntries(
   [
     ...nav,
     ...utilities,
-    ["landing", "2C2 소개"],
     ["notifications", "알림"],
     ["auth", "로그인 및 회원가입"],
     ["onboarding", "학습 계획 설정"],
@@ -149,6 +134,7 @@ const supabase =
     : null;
 let speechToken = 0;
 const storeKey = "2c2-study-v1";
+const visitedKey = "2c2-visited";
 const local = (key: string) => {
   try {
     return JSON.parse(localStorage.getItem(key) || "null") as State | null;
@@ -173,6 +159,8 @@ export default function App() {
   const [state, setState] = useState<State>(initial);
   const [hydrated, setHydrated] = useState(false);
   const [auth, setAuth] = useState<AuthSession | null>(null);
+  const [showLanding, setShowLanding] = useState(false);
+  const checkedFirstVisit = useRef(false);
   const [page, setPage] = useState("home");
   const [minutes, setMinutes] = useState(5);
   const [customTime, setCustomTime] = useState(false);
@@ -203,12 +191,8 @@ export default function App() {
   const [timerNow, setTimerNow] = useState(0);
   const [profile, setProfile] = useState<Profile>(defaultProfile);
   const [step, setStep] = useState(0);
-  const [diagnose, setDiagnose] = useState(false);
-  const [diagnostic, setDiagnostic] = useState<string[]>([]);
   const [search, setSearch] = useState("");
-  const [type, setType] = useState("전체");
   const [level, setLevel] = useState("전체");
-  const [topic, setTopic] = useState("전체");
   const [skillFilter, setSkillFilter] = useState("전체");
   const [maxTime, setMaxTime] = useState(0);
   const [savedFilter, setSavedFilter] = useState(false);
@@ -262,6 +246,16 @@ export default function App() {
         result = data?.snapshot as State | null;
       }
       if (!active) return;
+      if (!checkedFirstVisit.current) {
+        checkedFirstVisit.current = true;
+        let visited = Boolean(stored);
+        try {
+          visited ||= localStorage.getItem(visitedKey) === "1";
+          localStorage.setItem(visitedKey, "1");
+        } catch {}
+        if (!session && !visited && !location.hash) setShowLanding(true);
+      }
+      if (session) setShowLanding(false);
       syncUser.current = session?.user.id;
       setAuth(session);
       setState(migrateLanguageMaterials({ ...initial, ...result }));
@@ -304,19 +298,23 @@ export default function App() {
         return;
       }
       setPage(
-        route in titles &&
-          !["learn", "finish", "analysis", "project"].includes(route)
+        Object.hasOwn(titles, route) &&
+          !["learn", "finish", "analysis", "project", "onboarding"].includes(route)
           ? route
           : "home",
       );
     };
-    window.addEventListener("popstate", hash);
+    const restoreRoute = () => {
+      setShowLanding(false);
+      hash();
+    };
+    window.addEventListener("popstate", restoreRoute);
     window.addEventListener("online", sync);
     window.addEventListener("offline", sync);
     hash();
     sync();
     return () => {
-      window.removeEventListener("popstate", hash);
+      window.removeEventListener("popstate", restoreRoute);
       window.removeEventListener("online", sync);
       window.removeEventListener("offline", sync);
     };
@@ -395,7 +393,7 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
-    if (hydrated && page === "home") {
+    if (hydrated && page === "home" && !showLanding) {
       const timer = setTimeout(
         () =>
           setState((s) =>
@@ -407,7 +405,7 @@ export default function App() {
       );
       return () => clearTimeout(timer);
     }
-  }, [hydrated, page]);
+  }, [hydrated, page, showLanding]);
 
   const lang = state.profile.lang;
   const languageLibrary = materialsFor(state, lang);
@@ -416,7 +414,6 @@ export default function App() {
   const todayIds = todayProjectIds(state, lang, day);
   const activeProjects = all.filter((project) => todayIds.includes(project.id));
   const selectedLanguages = state.studyLanguages ?? [state.profile.lang];
-  const certification = examBlueprint(state.profile);
   const personalStudy = state.personalStudy;
   const running = personalStudy?.startedAt != null;
   useEffect(() => {
@@ -508,6 +505,7 @@ export default function App() {
     setSpeaking(false);
   }
   function go(route: string) {
+    setShowLanding(false);
     stopAudio();
     setSourceTimer(false);
     if (route === "notifications" && accountId) {
@@ -855,8 +853,6 @@ export default function App() {
     if (language === profile.lang) return;
     setProfileDrafts((drafts) => ({ ...drafts, [profile.lang]: profile }));
     setProfile(profileDrafts[language] ?? savedProfile(language));
-    setDiagnose(false);
-    setDiagnostic([]);
   }
 
   function beginOnboarding(fresh = false, startingStep = 0) {
@@ -867,29 +863,18 @@ export default function App() {
     setProfileDrafts({});
     setLanguageDraft(fresh ? [defaultProfile.lang] : selectedLanguages);
     setStep(startingStep);
-    setDiagnostic([]);
-    setDiagnose(false);
     log("onboarding_started");
     go("onboarding");
   }
 
   function savePlan() {
-    const profiles = languageDraft.map((language) =>
-      language === profile.lang
+    if (!languageDraft.length) return;
+    const profiles = languageDraft.map((language) => {
+      const draft = language === profile.lang
         ? profile
-        : (profileDrafts[language] ?? savedProfile(language)),
-    );
-    const invalid = profiles.find(
-      (p) => p.goals.includes(certificationGoal) && !examBlueprint(p),
-    );
-    if (invalid) {
-      editLanguage(invalid.lang);
-      setStep(2);
-      setMessage(
-        languages[invalid.lang] + " 자격증의 목표 레벨을 선택해 주세요.",
-      );
-      return;
-    }
+        : (profileDrafts[language] ?? savedProfile(language));
+      return { ...draft, targetLevel: targetLevelFor(draft) };
+    });
     setMessage("");
     const settings = Object.fromEntries(
       profiles.map((p) => [p.lang, { profile: p }] as const),
@@ -1243,32 +1228,11 @@ export default function App() {
     library = false,
     origin: "library" | "curriculum" = library ? "library" : "curriculum",
   ) => {
-    const Icon =
-      p.type === "뉴스"
-        ? Newspaper
-        : p.type === "드라마"
-          ? Film
-          : p.type === "회화"
-            ? Coffee
-            : BookOpen;
     return (
       <article className="card project-tile" key={p.id}>
         <div className="tile-top">
-          <div
-            className={
-              "tile-icon " +
-              (p.type === "드라마"
-                ? "lavender"
-                : p.type === "회화"
-                  ? "green"
-                  : "")
-            }
-          >
-            <Icon size={23} />
-          </div>
-          <span className="pill">
-            {p.type} · {p.level}
-          </span>
+          <div className="tile-icon"><BookOpen size={23} /></div>
+          <span className="pill">{p.level}</span>
           {library && (
             <button
               className={
@@ -1296,7 +1260,7 @@ export default function App() {
           {p.title}
         </button>
         <p>
-          {p.source} · {p.topic}
+          {p.source}
         </p>
         <p>
           {minutesFor(p)}분 · 학습 {p.chunks.length}개
@@ -1371,6 +1335,14 @@ export default function App() {
       </article>
     );
   };
+  const filteredMaterials = all.filter(
+    (p) =>
+      (level === "전체" || p.level === level) &&
+      (!maxTime || minutesFor(p) <= maxTime) &&
+      (skillFilter === "전체" || p.chunks.some((c) => c.skill === skillFilter)) &&
+      (!savedFilter || languageLibrary.saved.includes(p.id)) &&
+      (p.title + " " + p.source).toLowerCase().includes(search.toLowerCase()),
+  );
   const languageSwitch = selectedLanguages.length > 1 && (
     <div className="language-switch" role="group" aria-label="학습 언어 전환">
       {selectedLanguages.map((language) => (
@@ -1380,7 +1352,6 @@ export default function App() {
           aria-pressed={lang === language}
           onClick={() => {
             setState((s) => switchStudyLanguage(s, language));
-            setTopic("전체");
           }}
         >
           {languages[language]}
@@ -1427,11 +1398,11 @@ export default function App() {
           ) : <p className="soft">새 알림이 없어요.</p>}
         </>
       )}
-      {page === "home" && (
+      {hydrated && page === "home" && !showLanding && (
         <>
           <section className="welcome">
             <p className="meta language-kicker">
-              {languageLabels[lang]} · {state.profile.level}
+              {languageLabels[lang]} · 목표 수준 {targetLevelFor(state.profile)}
             </p>
             <div className="between home-language">
               <h1>{greeting[lang]}</h1>
@@ -1591,7 +1562,7 @@ export default function App() {
           </section>
         </>
       )}
-      {page === "landing" && (
+      {hydrated && page === "home" && showLanding && !auth && (
         <>
           <div className="landing-hero">
             <span className="eyebrow">
@@ -1700,42 +1671,15 @@ export default function App() {
           >
             데모로 나의 학습 계획 만들기
           </button>
-          {link("2C2 소개 보기", () => go("landing"))}
         </section>
       )}
       {page === "onboarding" && (
         <section className="card narrow">
-          <div className="between">
-            <button
-              className="icon-button"
-              aria-label="이전 단계"
-              onClick={() => (step > 0 ? setStep(step - 1) : go("my"))}
-            >
-              <ChevronLeft size={21} />
-            </button>
-            <span className="muted">{step + 1} / 7 단계</span>
-          </div>
-          {progress(((step + 1) / 7) * 100)}
-          {heading(
-            [
-              "어떤 언어를 배우고 싶나요?",
-              "현재 수준을 알려주세요",
-              "무엇을 이루고 싶나요?",
-              "어떤 콘텐츠에 관심 있나요?",
-              "어떻게 공부하고 싶나요?",
-              "하루에 얼마나 공부하고 싶나요?",
-              "나의 학습 계획을 확인하세요",
-            ][step],
-            [
-              "학습할 언어를 한 개 이상 고르세요.",
-              "잘 모르겠다면 짧은 진단을 시작하세요.",
-              "여러 목표를 선택할 수 있어요.",
-              "관심 있는 주제를 골라 주세요.",
-              "다른 영역도 함께 연습할 수 있도록 구성해요.",
-              "자투리 시간을 합친 누적 목표를 골라 주세요.",
-              "이 계획은 커리큘럼에서 다시 수정할 수 있어요.",
-            ][step],
-          )}
+          <p className="muted">{step + 1} / 2 단계</p>
+          {progress(((step + 1) / 2) * 100)}
+          {step === 0
+            ? heading("어떤 언어를 배우고 싶나요?", "학습할 언어를 한 개 이상 고르세요.")
+            : heading("학습 목표 설정", "언어별 목표 수준과 하루 학습 시간을 정하세요.")}
           {step === 0
             ? chips(
                 Object.values(languages),
@@ -1769,170 +1713,20 @@ export default function App() {
                 </div>
               )}
           {step === 1 && (
-            <>
-              {chips(levelOptions(profile.lang), [profile.level], (v) => {
-                setProfile({ ...profile, level: v });
-                setDiagnose(v === "잘 모르겠어요");
-              })}
-              {diagnose && (
-                <div className="soft stack">
-                  <p>학습용 간이 진단이에요. 공식 인증 시험이 아닙니다.</p>
-                  {(() => {
-                    const tests: Record<
-                      Lang,
-                      [string, string, string, string]
-                    > = {
-                      fr: [
-                        "Bonjour",
-                        "Je ___ étudiant.",
-                        "suis",
-                        "Je vais à la gare.",
-                      ],
-                      en: [
-                        "Hello",
-                        "I ___ a student.",
-                        "am",
-                        "I am going to the station.",
-                      ],
-                      ja: [
-                        "こんにちは",
-                        "私 ___ 学生です。",
-                        "は",
-                        "駅に行きます。",
-                      ],
-                      es: [
-                        "Hola",
-                        "Yo ___ estudiante.",
-                        "soy",
-                        "Voy a la estación.",
-                      ],
-                    };
-                    const [hello, prompt, grammar, reading] =
-                      tests[profile.lang];
-                    return (
-                      <>
-                        {[
-                          "어휘 · " + hello + "의 뜻",
-                          "문법 · " + prompt,
-                          "독해 · " + reading + "의 목적지",
-                          "듣기 · 인사말 받아쓰기",
-                        ].map((question, i) => (
-                          <label key={question}>
-                            {question}
-                            {i === 3 && playButton(hello, profile.lang)}
-                            <input
-                              value={diagnostic[i] ?? ""}
-                              onChange={(e) =>
-                                setDiagnostic((a) => {
-                                  const next = [...a];
-                                  next[i] = e.target.value;
-                                  return next;
-                                })
-                              }
-                            />
-                          </label>
-                        ))}
-                        <Button
-                          variant="outline"
-                          disabled={diagnostic.filter(Boolean).length < 4}
-                          onClick={() => {
-                            const score =
-                              Number(/안녕/.test(diagnostic[0])) +
-                              Number(diagnostic[1].trim() === grammar) +
-                              Number(/역/.test(diagnostic[2])) +
-                              Number(
-                                diagnostic[3].trim().toLowerCase() ===
-                                  hello.toLowerCase(),
-                              );
-                            setProfile({
-                              ...profile,
-                              level:
-                                profile.lang === "ja"
-                                  ? score === 4
-                                    ? "N4"
-                                    : "N5"
-                                  : score === 4
-                                    ? "B1"
-                                    : score >= 2
-                                      ? "A2"
-                                      : "A1",
-                            });
-                            setDiagnose(false);
-                          }}
-                        >
-                          추천 수준 확인
-                        </Button>
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-            </>
-          )}
-          {step === 2 && (
-            <>
-              {chips(goals, profile.goals, (v) =>
-                setProfile({
-                  ...profile,
-                  goals: selector(profile.goals, v),
-                }),
-              )}
-              {profile.goals.includes(certificationGoal) && (
-                <label>
-                  {exams[profile.lang].name} 목표 레벨
-                  <select
-                    value={profile.examLevel ?? ""}
-                    onChange={(e) =>
-                      setProfile({
-                        ...profile,
-                        examLevel: e.target.value || undefined,
-                      })
-                    }
-                  >
-                    <option value="">목표 레벨 선택</option>
-                    {exams[profile.lang].levels.map((level) => (
-                      <option key={level}>{level}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label>
-                직접 목표 입력
-                <input
-                  value={profile.goals.find((g) => !goals.includes(g)) ?? ""}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      goals: [
-                        ...profile.goals.filter((g) => goals.includes(g)),
-                        ...(e.target.value ? [e.target.value] : []),
-                      ],
-                    })
-                  }
-                />
-              </label>
-            </>
-          )}
-          {step === 3 &&
-            chips(topics, profile.topics, (v) =>
-              setProfile({
-                ...profile,
-                topics: selector(profile.topics, v),
-              }),
-            )}
-          {step === 4 &&
-            chips(methods, [profile.method], (v) =>
-              setProfile({ ...profile, method: v }),
-            )}
-          {step === 5 && (
             <div className="stack">
-              {chips(
-                ["15분", "30분", "45분", "60분"],
-                [profile.daily + "분"],
-                (v) => setProfile({ ...profile, daily: parseInt(v) }),
-              )}
               <label>
-                하루 목표 직접 입력 (분)
+                목표 수준
+                <select
+                  value={targetLevelFor(profile)}
+                  onChange={(e) => setProfile({ ...profile, targetLevel: e.target.value })}
+                >
+                  {targetLevels(profile.lang).map((level) => (
+                    <option key={level}>{level}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                하루 학습 목표 (분)
                 <input
                   type="number"
                   min={1}
@@ -1946,59 +1740,21 @@ export default function App() {
                   }
                 />
               </label>
-              <div>자투리 시간이 생기는 상황</div>
-              {chips(patterns, profile.patterns, (v) =>
-                setProfile({
-                  ...profile,
-                  patterns: selector(profile.patterns, v),
-                }),
-              )}
-              <div>평소 학습 환경</div>
-              {chips(environments, [environments[profile.environment]], (v) =>
-                setProfile({
-                  ...profile,
-                  environment: environments.indexOf(v),
-                }),
-              )}
-            </div>
-          )}
-          {step === 6 && (
-            <div className="soft stack">
-              <strong>
-                {languages[profile.lang]} ·{" "}
-                {profile.level} · 하루 {profile.daily}분
-              </strong>
-              <p>
-                {profile.goals.join(" · ") || "기초부터 균형 있게 공부하기"}
-              </p>
-              <p>
-                {profile.method} · {profile.topics.join(", ") || "일상생활"}
-              </p>
-              <p>
-                3~10분 학습으로 표현을 익히고, 관련 독해와 응용으로 이어가요.
-              </p>
             </div>
           )}
           <div className="between wizard-buttons">
             <Button
               variant="outline"
-              onClick={() => (step ? setStep(step - 1) : go("home"))}
+              onClick={() => (step ? setStep(0) : go("home"))}
             >
               <ChevronLeft size={17} />
               이전
             </Button>
             <Button
-              disabled={
-                busy ||
-                (step === 0 && !languageDraft.length) ||
-                (step === 1 && diagnose) ||
-                (step === 2 &&
-                  profile.goals.includes(certificationGoal) &&
-                  !examBlueprint(profile))
-              }
-              onClick={() => (step < 6 ? setStep(step + 1) : savePlan())}
+              disabled={!languageDraft.length}
+              onClick={() => (step === 0 ? setStep(1) : savePlan())}
             >
-              {step === 6 ? "학습 설정 저장" : "다음"}
+              {step === 1 ? "학습 설정 저장" : "다음"}
             </Button>
           </div>
         </section>
@@ -2007,44 +1763,14 @@ export default function App() {
         <>
           {heading(
             "나의 커리큘럼",
-            languageLabels[lang] + " · " + state.profile.level,
+            languageLabels[lang],
           )}
           {languageSwitch}
           <section className="card curriculum-banner">
-            <div className="eyebrow">
-              <Globe2 size={17} /> 장기 목표
-            </div>
-            <h2>
-              {state.profile.goals.join(" · ") || "기초 역량을 체계적으로 쌓기"}
-            </h2>
-            <p>
-              {languages[lang]} · {state.profile.level} · 하루{" "}
-              {state.profile.daily}분
-            </p>
-            {certification && (
-              <div className="stack">
-                <strong>
-                  {certification.name} {certification.level} 시험 대비
-                </strong>
-                <a
-                  href={
-                    certification.name === "DALF"
-                      ? "https://www.france-education-international.fr/diplome/dalf"
-                      : examReferences[lang]
-                  }
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  시험 공식 안내
-                </a>
-                <p>{difficultyFor(certification.level, lang)}</p>
-                <p>
-                  {certification.tasks.map(([, title]) => title).join(" · ")}
-                </p>
-              </div>
-            )}
-            <Button variant="outline" onClick={() => beginOnboarding()}>
-              목표와 학습 계획 수정
+            <h2>학습 설정</h2>
+            <p>목표 수준 {targetLevelFor(state.profile)} · 하루 {state.profile.daily}분</p>
+            <Button variant="outline" onClick={() => beginOnboarding(false, 1)}>
+              학습 설정 수정
             </Button>
           </section>
           <section className="stack">
@@ -2686,25 +2412,6 @@ export default function App() {
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>
-            {chips(
-              [
-                "전체",
-                "나의 자료",
-                "뉴스",
-                "드라마",
-                "영화",
-                "팟캐스트",
-                "뉴스 영상",
-                "영상",
-                "문법교재",
-                "단어장",
-                "시험대비 교재",
-                "교재",
-                "텍스트",
-              ],
-              [type],
-              setType,
-            )}
             <details className="filter-details">
               <summary>상세 필터</summary>
               <div className="filters">
@@ -2731,19 +2438,6 @@ export default function App() {
                     ].map((x) => (
                       <option key={x}>{x}</option>
                     ))}
-                  </select>
-                </label>
-                <label>
-                  주제
-                  <select
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value)}
-                  >
-                    {["전체", ...new Set(all.map((p) => p.topic))].map(
-                      (x) => (
-                        <option key={x}>{x}</option>
-                      ),
-                    )}
                   </select>
                 </label>
                 <label>
@@ -2783,35 +2477,9 @@ export default function App() {
             </details>
           </section>
           <div className="grid-two">
-            {all
-              .filter(
-                (p) =>
-                  (type === "전체" || p.type === type) &&
-                  (level === "전체" || p.level === level) &&
-                  (topic === "전체" || p.topic === topic) &&
-                  (!maxTime || minutesFor(p) <= maxTime) &&
-                  (skillFilter === "전체" ||
-                    p.chunks.some((c) => c.skill === skillFilter)) &&
-                  (!savedFilter || languageLibrary.saved.includes(p.id)) &&
-                  (p.title + p.topic + p.source)
-                    .toLowerCase()
-                    .includes(search.toLowerCase()),
-              )
-              .map((p) => card(p, true))}
+            {filteredMaterials.map((p) => card(p, true))}
           </div>
-          {!all.some(
-            (p) =>
-              (type === "전체" || p.type === type) &&
-              (level === "전체" || p.level === level) &&
-              (topic === "전체" || p.topic === topic) &&
-              (!maxTime || minutesFor(p) <= maxTime) &&
-              (skillFilter === "전체" ||
-                p.chunks.some((c) => c.skill === skillFilter)) &&
-              (!savedFilter || languageLibrary.saved.includes(p.id)) &&
-              (p.title + p.topic + p.source)
-                .toLowerCase()
-                .includes(search.toLowerCase()),
-          ) && (
+          {!filteredMaterials.length && (
             <section className="card">
               <p>
                 조건에 맞는 콘텐츠가 없어요. 필터를 바꾸거나 나의 자료를 추가해
@@ -3419,7 +3087,7 @@ export default function App() {
             <div>
               <h2>학습 프로필</h2>
               <p>
-                {languages[lang]} · {state.profile.level}
+                {languages[lang]} · 목표 수준 {targetLevelFor(state.profile)}
               </p>
             </div>
           </section>
@@ -3432,38 +3100,15 @@ export default function App() {
             />
             <SettingsRow
               icon={Map}
-              title="현재 수준"
-              value={state.profile.level}
+              title="목표 수준"
+              value={targetLevelFor(state.profile)}
               onClick={() => beginOnboarding(false, 1)}
-            />
-            <SettingsRow
-              icon={CircleCheck}
-              title="학습 목표"
-              value={state.profile.goals[0]}
-              onClick={() => beginOnboarding(false, 2)}
             />
             <SettingsRow
               icon={CalendarDays}
               title="하루 학습 목표 시간"
               value={state.profile.daily + "분"}
-              onClick={() => beginOnboarding(false, 5)}
-            />
-            <SettingsRow
-              icon={LibraryBig}
-              title="관심 콘텐츠"
-              value={state.profile.topics[0]}
-              onClick={() => beginOnboarding(false, 3)}
-            />
-            <SettingsRow
-              icon={ChartNoAxesCombined}
-              title="학습 영역별 선호도"
-              onClick={() => beginOnboarding(false, 4)}
-            />
-            <SettingsRow
-              icon={CalendarDays}
-              title="나의 생활 패턴"
-              value={state.profile.patterns[0]}
-              onClick={() => beginOnboarding(false, 5)}
+              onClick={() => beginOnboarding(false, 1)}
             />
           </section>
           <section className="settings-group" aria-label="학습 도구">
@@ -3487,11 +3132,6 @@ export default function App() {
               title="서비스 안내"
               value={auth ? undefined : "Demo Mode"}
               onClick={() => go("auth")}
-            />
-            <SettingsRow
-              icon={BookOpen}
-              title="2C2 소개"
-              onClick={() => go("landing")}
             />
             <SettingsRow
               icon={UserRound}
