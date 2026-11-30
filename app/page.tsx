@@ -159,14 +159,9 @@ export default function App() {
   const [hydrated, setHydrated] = useState(false);
   const [auth, setAuth] = useState<AuthSession | null>(null);
   const [requestedPage, setPage] = useState("home");
-  const setup = auth ? state.initialSetup : undefined;
-  const page = setup === "preferences"
-    ? "onboarding"
-    : setup === "materials"
-      ? (requestedPage === "analysis" ? "analysis" : "upload")
-      : requestedPage === "auth" || auth
-        ? requestedPage
-        : hydrated ? "landing" : "loading";
+  const page = requestedPage === "auth" || auth
+    ? requestedPage
+    : hydrated ? "landing" : "loading";
   const [minutes, setMinutes] = useState(5);
   const [customTime, setCustomTime] = useState(false);
   const [target, setTarget] = useState<Target | null>(null);
@@ -270,18 +265,9 @@ export default function App() {
         setWordTerm("");
         setWordMeaning("");
       }
-      const nextState = result
-        ? migrateLanguageMaterials({ ...initial, ...result })
-        : { ...initial, initialSetup: "preferences" as const };
-      if (session && nextState.initialSetup === "preferences") {
-        setStep(0);
-        setProfile(defaultProfile);
-        setProfileDrafts({});
-        setLanguageDraft([]);
-      }
       syncUser.current = session?.user.id;
       setAuth(session);
-      setState(session ? nextState : initial);
+      setState(session ? migrateLanguageMaterials({ ...initial, ...result }) : initial);
       setHydrated(true);
     };
     if (supabase) {
@@ -897,7 +883,6 @@ export default function App() {
         {
           ...s,
           profile: current.profile,
-          initialSetup: s.initialSetup === "preferences" ? "materials" : s.initialSetup,
           studyLanguages: languageDraft,
           languageSettings: {
             ...s.languageSettings,
@@ -909,11 +894,6 @@ export default function App() {
         "onboarding_completed",
       );
     });
-    go(setup === "preferences" ? "upload" : "home");
-  }
-
-  function finishSetup() {
-    setState((s) => ({ ...s, initialSetup: "complete" }));
     go("home");
   }
 
@@ -1704,9 +1684,8 @@ export default function App() {
       )}
       {page === "onboarding" && (
         <section className="card narrow">
-          {setup === "preferences" && <p className="meta">초기 설정</p>}
-          <p className="muted">{step + 1} / {setup === "preferences" ? 3 : 2} 단계</p>
-          {progress(((step + 1) / (setup === "preferences" ? 3 : 2)) * 100)}
+          <p className="muted">{step + 1} / 2 단계</p>
+          {progress(((step + 1) / 2) * 100)}
           {step === 0
             ? heading("어떤 언어를 배우고 싶나요?", "학습할 언어를 한 개 이상 고르세요.")
             : heading("학습 목표 설정", "언어별 목표 수준과 하루 학습 시간을 정하세요.")}
@@ -1775,20 +1754,16 @@ export default function App() {
           <div className="between wizard-buttons">
             <Button
               variant="outline"
-              onClick={() => {
-                if (step) setStep(0);
-                else if (setup === "preferences") void signOut();
-                else go("home");
-              }}
+              onClick={() => (step ? setStep(0) : go("home"))}
             >
-              {(setup !== "preferences" || step > 0) && <ChevronLeft size={17} />}
-              {setup === "preferences" && step === 0 ? "로그아웃" : "이전"}
+              <ChevronLeft size={17} />
+              이전
             </Button>
             <Button
               disabled={!languageDraft.length}
               onClick={() => (step === 0 ? setStep(1) : savePlan())}
             >
-              {step === 1 && setup !== "preferences" ? "학습 설정 저장" : "다음"}
+              {step === 1 ? "학습 설정 저장" : "다음"}
             </Button>
           </div>
         </section>
@@ -2607,17 +2582,10 @@ export default function App() {
       )}
       {page === "upload" && (
         <section className="card narrow">
-          {setup === "materials" && (
-            <>
-              <p className="meta">초기 설정 · 3 / 3 단계</p>
-              {progress(100)}
-            </>
-          )}
           {heading(
-            setup === "materials" ? "나의 자료 추가" : "공부하고 싶은 자료가 있나요?",
+            "공부하고 싶은 자료가 있나요?",
             "원문으로 공부할 순서와 시간을 정해요.",
           )}
-          {setup === "materials" && languageSwitch}
           <div className="upload-modes">
             {[
               [ExternalLink, "링크 URL", "링크 입력"],
@@ -2674,11 +2642,6 @@ export default function App() {
             <Button disabled={busy} onClick={() => void analyze()}>
               {busy ? "학습 순서 준비 중…" : "학습 순서 만들기"}
             </Button>
-            {setup === "materials" && (
-              <Button variant="ghost" disabled={busy} onClick={finishSetup}>
-                나중에 추가하기
-              </Button>
-            )}
           </div>
         </section>
       )}
@@ -2701,7 +2664,7 @@ export default function App() {
               <Button onClick={() => {
                 const today = dateKey(Date.now());
                 setState((s) => {
-                  const saved = updateLanguageMaterials(s, analysis.lang, (data) => {
+                  return updateLanguageMaterials(s, analysis.lang, (data) => {
                     if (data.projects.some((p) => p.id === analysis.id)) return data;
                     return {
                       ...data,
@@ -2712,18 +2675,14 @@ export default function App() {
                       },
                     };
                   });
-                  return s.initialSetup === "materials"
-                    ? { ...saved, initialSetup: "complete" }
-                    : saved;
                 });
                 setAnalysis(null);
                 setMaterial("");
                 setMaterialTitle("");
                 setSourceUrl("");
                 setMaterialCategory("");
-                if (setup === "materials") go("home");
-                else openProject(analysis.id);
-              }}>{setup === "materials" ? "자료 추가하고 시작하기" : "오늘의 프로젝트에 추가"}</Button>
+                openProject(analysis.id);
+              }}>오늘의 프로젝트에 추가</Button>
               <Button variant="ghost" onClick={() => go("upload")}>자료 입력으로 돌아가기</Button>
             </div>
           </section>

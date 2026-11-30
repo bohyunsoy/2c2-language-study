@@ -117,7 +117,6 @@ export type Word = {
   streak: number;
 };
 export type State = {
-  initialSetup?: "preferences" | "materials" | "complete";
   profile: Profile;
   studyLanguages?: Lang[];
   languageSettings?: Partial<
