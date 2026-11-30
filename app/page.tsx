@@ -76,8 +76,7 @@ import type {
 
 const nav = [
   ["home", "홈", House],
-  ["curriculum", "커리큘럼", Map],
-  ["library", "라이브러리", LibraryBig],
+  ["study", "학습", LibraryBig],
   ["growth", "성장", ChartNoAxesCombined],
   ["my", "MY", UserRound],
 ] as const;
@@ -166,9 +165,6 @@ export default function App() {
   const [minutes, setMinutes] = useState(5);
   const [customTime, setCustomTime] = useState(false);
   const [target, setTarget] = useState<Target | null>(null);
-  const [projectOrigin, setProjectOrigin] = useState<"library" | "curriculum">(
-    "curriculum",
-  );
   const [projectId, setProjectId] = useState("economy");
   const [limit, setLimit] = useState<number | null>(null);
   const [answer, setAnswer] = useState("");
@@ -308,10 +304,11 @@ export default function App() {
         setMessage("확인 링크가 만료되었거나 이미 사용됐어요. 이메일을 입력하고 확인 메일을 다시 보내거나 로그인해 주세요.");
         return;
       }
+      const destination = route === "curriculum" || route === "library" ? "study" : route;
       setPage(
-        Object.hasOwn(titles, route) &&
-          !["learn", "finish", "analysis", "project", "onboarding"].includes(route)
-          ? route
+        Object.hasOwn(titles, destination) &&
+          !["learn", "finish", "analysis", "project", "onboarding"].includes(destination)
+          ? destination
           : "home",
       );
     };
@@ -790,11 +787,7 @@ export default function App() {
           },
     );
   }
-  function openProject(
-    id: string,
-    origin: "library" | "curriculum" = "curriculum",
-  ) {
-    setProjectOrigin(origin);
+  function openProject(id: string) {
     setProjectId(id);
     go("project");
   }
@@ -1064,6 +1057,7 @@ export default function App() {
       if (error) throw error;
       setPassword("");
       go("home");
+      setShowLanding(true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "로그아웃하지 못했어요.");
     } finally {
@@ -1257,7 +1251,6 @@ export default function App() {
   const card = (
     p: Project,
     library = false,
-    origin: "library" | "curriculum" = library ? "library" : "curriculum",
   ) => {
     return (
       <article className="card project-tile" key={p.id}>
@@ -1286,7 +1279,7 @@ export default function App() {
         </div>
         <button
           className="plain-title"
-          onClick={() => openProject(p.id, origin)}
+          onClick={() => openProject(p.id)}
         >
           {p.title}
         </button>
@@ -1305,7 +1298,7 @@ export default function App() {
                 onClick={() => {
                   const c = firstChunk(p);
                   if (c && p.lang === lang) start({ project: p, chunk: c });
-                  else openProject(p.id, origin);
+                  else openProject(p.id);
                 }}
               >
                 지금 공부하기
@@ -1359,7 +1352,7 @@ export default function App() {
                   다음 학습 시작
                 </Button>
               )}
-              {link("프로젝트 보기", () => openProject(p.id, origin))}
+              {link("프로젝트 보기", () => openProject(p.id))}
             </div>
           </>
         )}
@@ -1398,7 +1391,7 @@ export default function App() {
       page={page}
       tabs={nav}
       navigate={go}
-      activeTab={page === "project" ? projectOrigin : page === "account-required" ? requestedPage : undefined}
+      activeTab={page === "account-required" ? requestedPage : undefined}
     >
       {auth && offline && (
         <div className="notice">
@@ -1618,7 +1611,10 @@ export default function App() {
               <br />
               당신이 하고 싶었던 언어 공부를 오늘의 자투리 시간 속에 담아보세요.
             </p>
-            <Button onClick={() => openAuth(true)}>나의 언어 공부 시작하기</Button>
+            <div className="button-row">
+              <Button onClick={() => openAuth(false)}>로그인하기</Button>
+              <Button variant="outline" onClick={() => openAuth(true)}>회원가입하기</Button>
+            </div>
           </div>
           <div className="grid-two">
             <section className="card">
@@ -1793,12 +1789,9 @@ export default function App() {
           </div>
         </section>
       )}
-      {page === "curriculum" && (
+      {page === "study" && (
         <>
-          {heading(
-            "나의 커리큘럼",
-            languageLabels[lang],
-          )}
+          {heading("학습", languages[lang])}
           {languageSwitch}
           <section className="card curriculum-banner">
             <h2>학습 설정</h2>
@@ -1808,23 +1801,107 @@ export default function App() {
             </Button>
           </section>
           <section className="stack">
-            <div className="between">
-              <h2>나의 자료</h2>
-              {link("자료 추가", () => go("upload"))}
-            </div>
-            {all.length ? (
-              <div className="grid-two">
-                {all.map((p) => card(p, true, "curriculum"))}
-              </div>
+            <h2>진행 중인 프로젝트</h2>
+            {activeProjects.length ? (
+              <div className="grid-two">{activeProjects.map((p) => card(p))}</div>
             ) : (
-              <p>추가한 자료가 여기에 표시돼요.</p>
+              <p className="muted">나의 자료에서 오늘 공부할 프로젝트를 선택하세요.</p>
             )}
           </section>
-          <div className="lower-heading between">
-            <h2>진행 중인 프로젝트</h2>
-            {link("콘텐츠 추가", () => go("library"))}
+          <div className="between">
+            <h2>나의 자료</h2>
+            <Button variant="outline" onClick={() => go("upload")}>
+              <Plus size={17} /> 나의 자료 추가
+            </Button>
           </div>
-          <div className="grid-two">{activeProjects.map((p) => card(p))}</div>
+          <section className="library-tools stack">
+            <label className="search">
+              <Search size={19} />
+              <input
+                aria-label="콘텐츠 검색"
+                placeholder="콘텐츠 검색"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <details className="filter-details">
+              <summary>상세 필터</summary>
+              <div className="filters">
+                <label>
+                  난이도
+                  <select
+                    value={level}
+                    onChange={(e) => setLevel(e.target.value)}
+                  >
+                    {[
+                      "전체",
+                      "완전 초보",
+                      "A1",
+                      "A2",
+                      "B1",
+                      "B2",
+                      "C1",
+                      "C2",
+                      "N5",
+                      "N4",
+                      "N3",
+                      "N2",
+                      "N1",
+                    ].map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  예상 시간
+                  <select
+                    value={maxTime}
+                    onChange={(e) => setMaxTime(Number(e.target.value))}
+                  >
+                    <option value={0}>전체</option>
+                    {[20, 40, 60, 90].map((n) => (
+                      <option key={n} value={n}>
+                        {n}분 이내
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  학습 영역
+                  <select
+                    value={skillFilter}
+                    onChange={(e) => setSkillFilter(e.target.value)}
+                  >
+                    {["전체", ...skills].map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={savedFilter}
+                    onChange={(e) => setSavedFilter(e.target.checked)}
+                  />
+                  저장한 자료
+                </label>
+              </div>
+            </details>
+          </section>
+          <div className="grid-two">
+            {filteredMaterials.map((p) => card(p, true))}
+          </div>
+          {!filteredMaterials.length && (
+            <section className="card">
+              <p>
+                조건에 맞는 콘텐츠가 없어요. 필터를 바꾸거나 나의 자료를 추가해
+                보세요.
+              </p>
+              <Button variant="outline" onClick={() => go("upload")}>
+                나의 자료 추가
+              </Button>
+            </section>
+          )}
         </>
       )}
       {page === "project" && detail && (
@@ -1865,11 +1942,9 @@ export default function App() {
               <Button variant="outline" aria-pressed={todayIds.includes(detail.id)} onClick={() => toggleToday(detail)}>
                 {todayIds.includes(detail.id) ? "오늘의 프로젝트 선택됨" : "오늘의 프로젝트 선택"}
               </Button>
-              {projectOrigin === "library" && (
-                <Button variant="ghost" onClick={() => go("library")}>
-                  라이브러리로 돌아가기
-                </Button>
-              )}
+              <Button variant="ghost" onClick={() => go("study")}>
+                학습 탭으로 돌아가기
+              </Button>
             </div>
           </article>
           <div className="lower-heading">
@@ -2429,103 +2504,6 @@ export default function App() {
           </div>
         </motion.section>
       )}
-      {page === "library" && (
-        <>
-          {heading("라이브러리", "내가 좋아하는 콘텐츠로 공부해요.")}
-          {languageSwitch}
-          <section className="library-tools stack">
-            <Button variant="outline" onClick={() => go("upload")}>
-              <Plus size={17} /> 나의 자료 추가
-            </Button>
-            <label className="search">
-              <Search size={19} />
-              <input
-                aria-label="콘텐츠 검색"
-                placeholder="콘텐츠 검색"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-            <details className="filter-details">
-              <summary>상세 필터</summary>
-              <div className="filters">
-                <label>
-                  난이도
-                  <select
-                    value={level}
-                    onChange={(e) => setLevel(e.target.value)}
-                  >
-                    {[
-                      "전체",
-                      "완전 초보",
-                      "A1",
-                      "A2",
-                      "B1",
-                      "B2",
-                      "C1",
-                      "C2",
-                      "N5",
-                      "N4",
-                      "N3",
-                      "N2",
-                      "N1",
-                    ].map((x) => (
-                      <option key={x}>{x}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  예상 시간
-                  <select
-                    value={maxTime}
-                    onChange={(e) => setMaxTime(Number(e.target.value))}
-                  >
-                    <option value={0}>전체</option>
-                    {[20, 40, 60, 90].map((n) => (
-                      <option key={n} value={n}>
-                        {n}분 이내
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  학습 영역
-                  <select
-                    value={skillFilter}
-                    onChange={(e) => setSkillFilter(e.target.value)}
-                  >
-                    {["전체", ...skills].map((x) => (
-                      <option key={x}>{x}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={savedFilter}
-                    onChange={(e) => setSavedFilter(e.target.checked)}
-                  />
-                  저장한 자료
-                </label>
-              </div>
-            </details>
-          </section>
-          <div className="grid-two">
-            {filteredMaterials.map((p) => card(p, true))}
-          </div>
-          {!filteredMaterials.length && (
-            <section className="card">
-              <p>
-                조건에 맞는 콘텐츠가 없어요. 필터를 바꾸거나 나의 자료를 추가해
-                보세요.
-              </p>
-              <Button variant="outline" onClick={() => go("upload")}>
-                나의 자료 추가
-              </Button>
-            </section>
-          )}
-        </>
-      )}
       {page === "personal" && (
         <section className="stack personal-session">
           {heading(
@@ -2723,7 +2701,7 @@ export default function App() {
                 setMaterialTitle("");
                 setSourceUrl("");
                 setMaterialCategory("");
-                openProject(analysis.id, "library");
+                openProject(analysis.id);
               }}>오늘의 프로젝트에 추가</Button>
               <Button variant="ghost" onClick={() => go("upload")}>자료 입력으로 돌아가기</Button>
             </div>
