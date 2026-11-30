@@ -32,15 +32,13 @@ export function AppShell({
   unread?: boolean;
   children: ReactNode;
 }) {
-  const active = ["learn", "finish"].includes(page)
+  const active = ["learn", "finish", "personal"].includes(page)
     ? "home"
-    : page === "project"
-      ? "curriculum"
-      : ["upload", "analysis"].includes(page)
-        ? "library"
-        : ["words", "settings", "auth", "notifications"].includes(page)
-          ? "my"
-          : page;
+    : ["project", "upload", "analysis"].includes(page)
+      ? "study"
+      : ["words", "settings", "auth", "notifications"].includes(page)
+        ? "my"
+        : page;
   return (
     <div className="app-shell" data-page={page}>
       <header className="topbar">
