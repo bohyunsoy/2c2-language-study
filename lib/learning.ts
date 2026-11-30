@@ -54,6 +54,7 @@ export type Project = {
   url?: string;
   goal: string;
   chunks: Chunk[];
+  material?: { text: string; origin: "ai" | "standard" };
 };
 export type Profile = {
   lang: Lang;
@@ -121,6 +122,7 @@ export type State = {
     Record<Lang, Pick<PersonalStudy, "projectId" | "title" | "lang" | "skill">>
   >;
   active: string[];
+  todayProjects?: { day: string; ids: string[] };
   custom: Project[];
   saved: string[];
   completed: Session[];

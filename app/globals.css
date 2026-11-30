@@ -1185,3 +1185,14 @@ textarea {
   width: 100%;
   justify-content: flex-start;
 }
+
+.home-language { flex-wrap: wrap; }
+.language-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+.language-switch button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 14px; }
+.switch-track { width: 34px; height: 20px; border-radius: 20px; background: #ddd; padding: 3px; display: inline-flex; }
+.switch-track::after { content: ""; width: 14px; height: 14px; background: white; border-radius: 50%; }
+.language-switch [aria-checked="true"] .switch-track { background: #111; justify-content: flex-end; }
+.material-steps { padding: 0; margin: 0; list-style: none; }
+.material-steps li { display: grid; grid-template-columns: 2rem 1fr auto; align-items: start; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); }
+.material-steps p { color: var(--body-muted); font-size: 14px; }
+.material-original { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; }

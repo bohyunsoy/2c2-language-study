@@ -8,7 +8,6 @@ import {
   Clock3,
   Headphones,
   Mic,
-  Sparkles,
   Volume2,
   VolumeX,
   type LucideIcon,
@@ -108,12 +107,12 @@ export function TimeOptionCard({
   return (
     <button
       className="time-option"
-      aria-label={minutes === 3 ? "5분 미만" : minutes + "분"}
+      aria-label={minutes + "분"}
       aria-pressed={selected}
       onClick={onClick}
     >
-      <strong>{minutes === 3 ? 5 : minutes}</strong>
-      <small>{minutes === 3 ? "분 미만" : "분"}</small>
+      <strong>{minutes}</strong>
+      <small>분</small>
     </button>
   );
 }
@@ -150,64 +149,6 @@ export function EnvironmentSelector({
   );
 }
 
-export function LearningRecommendationCard({
-  item,
-  onStart,
-  onPersonal,
-  onAlternative,
-  onExplore,
-}: {
-  item: { skill: string; minutes: number } | null;
-  onStart: () => void;
-  onPersonal: () => void;
-  onAlternative: () => void;
-  onExplore: () => void;
-}) {
-  return (
-    <section className="recommend-card">
-      <div className="recommend-label">
-        <Sparkles size={16} /> 지금 추천하는 학습
-      </div>
-      {item ? (
-        <>
-          <div className="recommend-copy" key={item.skill} aria-live="polite">
-            <h2>{item.skill}</h2>
-            <p className="meta">{item.minutes}분</p>
-          </div>
-          <div className="study-methods">
-            <Button className="full-button" onClick={onStart}>
-              추천 학습 시작
-            </Button>
-            <Button
-              className="full-button"
-              variant="outline"
-              onClick={onPersonal}
-            >
-              개인자료 학습
-            </Button>
-          </div>
-          <Button
-            className="alternative"
-            variant="ghost"
-            onClick={onAlternative}
-          >
-            다른 학습 추천
-          </Button>
-        </>
-      ) : (
-        <>
-          <p role="status">
-            지금 조건에 맞는 학습이 없어요. 시간을 조금 늘리거나 환경을 바꿔
-            보세요.
-          </p>
-          <Button variant="outline" onClick={onExplore}>
-            라이브러리 둘러보기
-          </Button>
-        </>
-      )}
-    </section>
-  );
-}
 
 export function LearningSessionHeader({
   position,

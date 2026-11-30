@@ -3,7 +3,6 @@ import {
   AppShell,
   EnvironmentSelector,
   Flashcard,
-  LearningRecommendationCard,
   LearningSessionHeader,
   ProgressBar,
   SettingsRow,
@@ -16,11 +15,8 @@ import {
   levelOptions,
   normalizeProfile,
 } from "../lib/exams";
-import {
-  demoActivities,
-  planStudy,
-  type StudyPlan,
-} from "../lib/adaptive-study";
+import type { StudyPlan } from "../lib/adaptive-study";
+import { materialProject, materialSteps, standardPlan, todayRecommendations, type MaterialCategory, type MaterialPlan } from "../lib/material-plan";
 import { difficultyFor, examReferences } from "../lib/exams";
 import { Button } from "../components/ui/button";
 import { useEffect, useState, useRef } from "react";
@@ -57,9 +53,6 @@ import { createClient } from "@supabase/supabase-js";
 import type { Session as AuthSession } from "@supabase/supabase-js";
 import {
   activityTranslation,
-  buildProject,
-  examProject,
-  catalog,
   complete,
   defaultProfile,
   environments,
@@ -72,8 +65,6 @@ import {
   projectProgress,
   personalElapsed,
   switchStudyLanguage,
-  projectsFor,
-  recommend,
   replan,
   reviewWord,
   skills,
@@ -179,7 +170,6 @@ export default function App() {
   const [page, setPage] = useState("home");
   const [minutes, setMinutes] = useState(5);
   const [customTime, setCustomTime] = useState(false);
-  const [alt, setAlt] = useState(0);
   const [target, setTarget] = useState<Target | null>(null);
   const [projectOrigin, setProjectOrigin] = useState<"library" | "curriculum">(
     "curriculum",
@@ -201,7 +191,6 @@ export default function App() {
   const [profileDrafts, setProfileDrafts] = useState<
     Partial<Record<Lang, Profile>>
   >({});
-  const [materialTranslations, setMaterialTranslations] = useState("");
   const [languageDraft, setLanguageDraft] = useState<Lang[]>([]);
   const [personalSkill, setPersonalSkill] = useState<Skill | null>(null);
   const [personalResult, setPersonalResult] = useState<number | null>(null);
@@ -222,13 +211,8 @@ export default function App() {
   const [materialTitle, setMaterialTitle] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [mode, setMode] = useState("텍스트");
-  const [analysis, setAnalysis] = useState<{
-    project: Project;
-    summary: string;
-    terms: string[];
-    grammar: string[];
-    origin: string;
-  } | null>(null);
+  const [analysis, setAnalysis] = useState<Project | null>(null);
+  const [materialCategory, setMaterialCategory] = useState<MaterialCategory | "">("");
   const [message, setMessage] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -372,16 +356,11 @@ export default function App() {
     }
   }, [hydrated, page]);
 
-  const all = projectsFor(state);
-  const primary =
-    all.find((p) => state.active.includes(p.id)) ??
-    all.find((p) => !state.excluded?.includes(p.id));
-  const activeProjects = all.filter(
-    (p) =>
-      p.type === "자격증" ||
-      state.active.includes(p.id) ||
-      p.id === primary?.id,
-  );
+  const materials = state.custom.filter((project) => project.material);
+  const all = materials.filter((project) => project.lang === state.profile.lang);
+  const day = dateKey(now || Date.now());
+  const todayIds = state.todayProjects?.day === day ? state.todayProjects.ids : [];
+  const activeProjects = all.filter((project) => todayIds.includes(project.id));
   const selectedLanguages = state.studyLanguages ?? [state.profile.lang];
   const certification = examBlueprint(state.profile);
   const personalStudy = state.personalStudy;
@@ -394,7 +373,7 @@ export default function App() {
   const personalSeconds = personalStudy
     ? Math.floor(personalElapsed(personalStudy, timerNow || now) / 1000)
     : 0;
-  const personalProject = state.custom.find(
+  const personalProject = materials.find(
     (p) => p.id === personalStudy?.projectId,
   );
   const formatDuration = (seconds: number) =>
@@ -403,9 +382,7 @@ export default function App() {
       .padStart(2, "0") +
     ":" +
     (seconds % 60).toString().padStart(2, "0");
-  const personalMaterials = state.custom.filter(
-    (p) => p.lang === state.profile.lang,
-  );
+  const personalMaterials = all;
   const sessions = state.completed;
   const today = sessions.filter((s) => dateKey(s.date) === dateKey(now));
   const todayMinutes = today.reduce((a, s) => a + sessionMinutes(s), 0);
@@ -429,40 +406,16 @@ export default function App() {
       Date.parse(w.due) <=
         Math.max(now, ...state.words.map((w) => Date.parse(w.added))),
   );
-  const fitting = recommend(state, minutes, state.environment);
-  const candidates =
-    !fitting.length && minutes < 3
-      ? recommend(state, 3, state.environment)
-      : fitting;
-  const canReview = due.length > 0 && minutes >= 3 && minutes <= 5;
-  const recommendations = [
-    ...(canReview
-      ? [{ skill: "어휘" as const, minutes: 3, target: null }]
-      : []),
-    ...candidates
-      .filter(
-        (candidate, index) =>
-          !(canReview && candidate.chunk.skill === "어휘") &&
-          candidates.findIndex(
-            (item) => item.chunk.skill === candidate.chunk.skill,
-          ) === index,
-      )
-      .map((target) => ({
-        skill: target.chunk.skill,
-        minutes: target.chunk.minutes,
-        target,
-      })),
-  ];
-  const rec = recommendations[alt % Math.max(1, recommendations.length)];
+  const recommendations = todayRecommendations(all, state, minutes, state.environment, day);
   const recorded = target ? (state.positions[target.chunk.id] ?? 0) : 0;
   const position = target
     ? Math.min(recorded, target.chunk.activities.length - 1)
     : 0;
   const activity = target?.chunk.activities[position];
-  const detail = [...all, ...catalog, ...state.custom].find(
+  const detail = materials.find(
     (p) => p.id === projectId,
   );
-  const libraryItems = [...catalog, ...state.custom].filter(
+  const libraryItems = materials.filter(
     (p) => p.lang === (libraryLang ?? state.profile.lang),
   );
   const readingWords =
@@ -514,7 +467,6 @@ export default function App() {
   function selectTime(n: number) {
     const value = Math.max(1, Math.min(180, n));
     setMinutes(value);
-    setAlt(0);
     setState((s) =>
       event(
         event(s, "available_time_selected", value),
@@ -524,7 +476,6 @@ export default function App() {
     );
   }
   function selectEnvironment(n: number) {
-    setAlt(0);
     setState((s) =>
       event(
         event(
@@ -538,7 +489,7 @@ export default function App() {
     );
   }
   function start(item: Target, accepted = false) {
-    const draft = state.generatedDrafts?.[item.chunk.id];
+    const draft = item.project.material ? undefined : state.generatedDrafts?.[item.chunk.id];
     const selected = item.plan ? item : draft ? { ...item, ...draft } : item;
     setTarget(selected);
     setLimit(null);
@@ -579,28 +530,6 @@ export default function App() {
     });
     go("learn");
   }
-  function startRecommendedStudy(item: Target) {
-    if (state.generatedDrafts?.[item.chunk.id]) {
-      start(item, true);
-      return;
-    }
-    const plan = planStudy(state.profile, item.chunk, minutes, state.completed);
-    const activities = demoActivities(
-      state.profile,
-      item.chunk,
-      plan,
-      item.project.level,
-    );
-    start(
-      {
-        ...item,
-        plan,
-        chunk: { ...item.chunk, minutes: plan.budgetMinutes, activities },
-      },
-      true,
-    );
-  }
-
   function pause(exit: boolean) {
     if (!target) return;
     stopAudio();
@@ -769,12 +698,12 @@ export default function App() {
     setProjectId(id);
     go("project");
   }
-  function addProject(p: Project) {
-    setState((s) => ({
-      ...s,
-      active: s.active.includes(p.id) ? s.active : [...s.active, p.id],
-      excluded: s.excluded?.filter((id) => id !== p.id),
-    }));
+  function toggleToday(project: Project) {
+    const today = dateKey(Date.now());
+    setState((s) => {
+      const ids = s.todayProjects?.day === today ? s.todayProjects.ids : [];
+      return { ...s, todayProjects: { day: today, ids: selector(ids, project.id) } };
+    });
   }
   function firstChunk(p: Project) {
     const done = new Set(sessions.map((s) => s.id));
@@ -876,22 +805,6 @@ export default function App() {
         ? s.profile.lang
         : languageDraft[0];
       const current = settings[activeLanguage];
-      const preferred = profiles.flatMap((p) => {
-        if (
-          [...catalog, ...s.custom].some(
-            (item) => item.lang === p.lang && s.active.includes(item.id),
-          )
-        )
-          return [];
-        const project =
-          catalog.find(
-            (item) =>
-              item.lang === p.lang &&
-              (p.goals.some((g) => g.includes(item.type)) ||
-                p.topics.includes(item.topic)),
-          ) ?? catalog.find((item) => item.lang === p.lang);
-        return project ? [project.id] : [];
-      });
       return event(
         {
           ...s,
@@ -903,7 +816,6 @@ export default function App() {
             ...settings,
           },
           environment: current.profile.environment,
-          active: [...s.active, ...preferred],
         },
         "onboarding_completed",
       );
@@ -913,83 +825,61 @@ export default function App() {
 
   async function analyze() {
     setMessage("");
-    let validUrl: string | undefined;
-    if (sourceUrl.trim()) {
-      try {
-        const parsed = new URL(sourceUrl);
-        if (!["http:", "https:"].includes(parsed.protocol)) throw Error();
-        validUrl = parsed.href;
-      } catch {
-        setMessage("http 또는 https 주소를 입력해 주세요.");
-        return;
+    let url: URL | undefined;
+    try {
+      if (mode.includes("URL") && sourceUrl.trim()) {
+        url = new URL(sourceUrl);
+        if (!["http:", "https:"].includes(url.protocol)) throw Error();
       }
-    }
-    if (!material.trim()) {
-      setMessage(
-        validUrl
-          ? "URL의 원문을 읽을 수 없어요. 본문이나 자막을 붙여 넣거나 링크만 저장할 수 있어요."
-          : "분석할 텍스트를 입력해 주세요.",
-      );
+    } catch {
+      setMessage("올바른 http 또는 https 주소를 입력해 주세요.");
       return;
     }
+    if (!url && !material.trim() && !(mode === "교재" && materialTitle.trim())) {
+      setMessage("자료 링크, 본문 또는 교재 이름을 입력해 주세요.");
+      return;
+    }
+    const label = materialTitle.trim();
     setBusy(true);
     try {
-      const clean = material.trim().slice(0, 16000);
-      const basicTitle =
-        materialTitle.trim() || clean.split(/[\n.!?。]/)[0].slice(0, 45);
-      const detected: Lang = /[ぁ-ゖァ-ヺ]/.test(clean)
-        ? "ja"
-        : /\b(les|une|avec|sont|dans|des|est)\b/i.test(clean)
-          ? "fr"
-          : /[¿¡ñ]|\b(una|los|para|está)\b/i.test(clean)
-            ? "es"
-            : lang;
-      const id = crypto.randomUUID();
-      const p = buildProject(
-        id,
-        basicTitle,
-        "나의 자료",
-        "나의 자료",
-        detected,
-        state.profile.level,
-        clean,
-        "사용자가 제공한 자료",
-        validUrl,
-      );
-      const translatedLines = materialTranslations
-        .split("\n")
-        .map((line) => line.trim());
-      const sourceSentences =
-        clean
-          .match(/[^.!?。！？\n]+[.!?。！？]*/g)
-          ?.map((line) => line.trim())
-          .filter(Boolean) ?? [];
-      p.chunks.forEach((chunk) =>
-        chunk.activities.forEach((item) => {
-          const position = sourceSentences.indexOf(item.text.trim());
-          if (!item.translation && position >= 0)
-            item.translation = translatedLines[position] || undefined;
-        }),
-      );
-      setAnalysis({
-        project: p,
-        summary: clean.slice(0, 190),
-        terms:
-          (clean.match(/[\p{L}’'-]{4,}/gu) ?? [])
-            .map((w) => w.toLowerCase())
-            .filter((w, i, words) => words.indexOf(w) === i)
-            .slice(0, 8),
-        grammar: [],
-        origin: "원문 기반 자료 분류",
-      });
-      log("custom_content_uploaded", { characters: clean.length });
+      const fallbackCategory = materialCategory || (mode === "교재" ? "교재" : "텍스트");
+      let plan = standardPlan(fallbackCategory);
+      const metadataUrl = url ? new URL(url) : undefined;
+      if (metadataUrl) {
+        const videoId = metadataUrl.searchParams.get("v");
+        metadataUrl.search = "";
+        metadataUrl.hash = "";
+        if (videoId && ["www.youtube.com", "m.youtube.com", "youtube.com"].includes(metadataUrl.hostname))
+          metadataUrl.searchParams.set("v", videoId);
+      }
+      try {
+        const response = await fetch("/api/material-plan", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(auth ? { Authorization: "Bearer " + auth.access_token } : {}),
+          },
+          body: JSON.stringify({ title: label, url: metadataUrl?.href, mode, category: materialCategory }),
+          signal: AbortSignal.timeout(18000),
+        });
+        if (response.ok) plan = await response.json() as MaterialPlan;
+      } catch {
+        // Materials remain usable with the standard plan if the service is unavailable.
+      }
+      setAnalysis(materialProject({
+        id: crypto.randomUUID(),
+        title: label || plan.title || url?.hostname || material.trim().split("\n")[0].slice(0, 60),
+        lang,
+        level: state.profile.level,
+        text: mode === "교재" ? "" : material,
+        url: url?.href,
+      }, plan));
       go("analysis");
-    } catch (e) {
-      setMessage((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
+
   async function readFile(file?: File) {
     if (!file) return;
     if (file.size > 15 * 1024 * 1024) {
@@ -1034,7 +924,8 @@ export default function App() {
         throw Error(
           "TXT, PDF, SRT 또는 VTT 파일을 선택해 주세요.",
         );
-      setMaterial(text.slice(0, 16000));
+      if (text.length > 16000) throw Error("본문은 16,000자 이내로 나누어 추가해 주세요.");
+      setMaterial(text);
       setMaterialTitle(file.name.replace(/\.[^.]+$/, ""));
     } catch (e) {
       setMessage((e as Error).message);
@@ -1229,26 +1120,6 @@ export default function App() {
     if (resumeLater) go("home");
   }
 
-  function saveTextbook(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const title = String(
-      new FormData(event.currentTarget).get("textbook") ?? "",
-    ).trim();
-    if (!title) return;
-    const project = buildProject(
-      crypto.randomUUID(),
-      title,
-      "나의 자료",
-      "교재",
-      lang,
-      state.profile.level,
-      "",
-      "내 교재",
-    );
-    setState((s) => ({ ...s, custom: [...s.custom, project] }));
-    openProject(project.id, "library");
-  }
-
   const pausedDraft = state.paused
     ? state.generatedDrafts?.[state.paused]
     : undefined;
@@ -1333,7 +1204,6 @@ export default function App() {
                 variant="outline"
                 onClick={() => {
                   const c = firstChunk(p);
-                  addProject(p);
                   if (c && p.lang === lang) start({ project: p, chunk: c });
                   else openProject(p.id, origin);
                 }}
@@ -1342,12 +1212,10 @@ export default function App() {
               </Button>
               <Button
                 variant="ghost"
-                onClick={() => {
-                  addProject(p);
-                  setMessage("커리큘럼에 추가했어요.");
-                }}
+                aria-pressed={todayIds.includes(p.id)}
+                onClick={() => toggleToday(p)}
               >
-                {state.active.includes(p.id) ? "추가됨" : "커리큘럼에 추가"}
+                {todayIds.includes(p.id) ? "오늘의 프로젝트 선택됨" : "오늘의 프로젝트 선택"}
               </Button>
             </div>
           </>
@@ -1432,26 +1300,23 @@ export default function App() {
             </p>
             <div className="between home-language">
               <h1>{greeting[lang]}</h1>
-              <label className="sr-only" htmlFor="home-language">
-                학습 언어 전환
-              </label>
-              <select
-                id="home-language"
-                value={lang}
-                onChange={(e) => {
-                  setState((s) =>
-                    switchStudyLanguage(s, e.target.value as Lang),
-                  );
-                  setLibraryLang(null);
-                  setAlt(0);
-                }}
-              >
+              <div className="language-switch" role="group" aria-label="학습 언어 전환">
                 {selectedLanguages.map((language) => (
-                  <option key={language} value={language}>
+                  <button
+                    key={language}
+                    type="button"
+                    role="switch"
+                    aria-checked={lang === language}
+                    onClick={() => {
+                      setState((s) => switchStudyLanguage(s, language));
+                      setLibraryLang(null);
+                    }}
+                  >
+                    <span className="switch-track" aria-hidden="true" />
                     {languages[language]}
-                  </option>
+                  </button>
                 ))}
-              </select>
+              </div>
               <Button variant="ghost" onClick={() => beginOnboarding()}>
                 언어 관리
               </Button>
@@ -1477,7 +1342,7 @@ export default function App() {
           >
             <h2 id="available-time">지금, 시간이 얼마나 있나요?</h2>
             <div className="time-grid">
-              {[3, 5, 10, 15, 20, 30].map((n) => (
+              {[2, 3, 5, 7, 10, 15].map((n) => (
                 <TimeOptionCard
                   key={n}
                   minutes={n}
@@ -1514,49 +1379,32 @@ export default function App() {
             value={state.environment}
             onChange={selectEnvironment}
           />
-          <LearningRecommendationCard
-            item={rec ? { skill: rec.skill, minutes } : null}
-            onStart={() => {
-              if (!rec) return;
-              if (rec.target) {
-                startRecommendedStudy(rec.target);
-                return;
-              }
-              const project = all.find((p) => due[0].id.startsWith(p.id));
-              if (!project) return;
-              startRecommendedStudy({
-                project,
-                chunk: {
-                  id: "review-" + crypto.randomUUID(),
-                  title: "기억할 표현 복습하기",
-                  skill: "어휘",
-                  minutes,
-                  environment: 0,
-                  requires: [],
-                  activities: due.map((w) => ({
-                    title: w.term,
-                    text: w.example,
-                    note: w.meaning,
-                    prompt: w.term + "의 뜻을 적어 보세요.",
-                    answer: w.meaning.split(" · ")[0],
-                  })),
-                },
-              });
-            }}
-            onPersonal={() => {
-              if (!rec) return;
-              setPersonalBudget(minutes);
-              setPersonalResult(null);
-              setPersonalSkill(rec.skill);
-              setTimerNow(timestamp());
-              go("personal");
-            }}
-            onAlternative={() => {
-              setAlt(alt + 1);
-              if (rec) log("recommendation_skipped", rec.skill);
-            }}
-            onExplore={() => go("library")}
-          />
+          <section className="card stack">
+            <div className="between">
+              <h2>오늘의 프로젝트</h2>
+              <Button variant="ghost" onClick={() => go("upload")}>나의 자료 추가</Button>
+            </div>
+            {all.length ? all.map((project) => (
+              <label className="check" key={project.id}>
+                <input type="checkbox" checked={todayIds.includes(project.id)} onChange={() => toggleToday(project)} />
+                {project.title}
+              </label>
+            )) : <p className="muted">라이브러리에서 공부할 자료를 추가해 주세요.</p>}
+          </section>
+          <section className="recommend-card stack">
+            <h2>지금 추천하는 학습</h2>
+            {recommendations.length ? recommendations.map(({ project, chunk }) => (
+              <div className="between divided" key={chunk.id}>
+                <div>
+                  <small>{project.title} · {chunk.minutes}분</small>
+                  <h3>{chunk.title}</h3>
+                </div>
+                <Button variant="outline" onClick={() => start({ project, chunk }, true)}>단계 열기</Button>
+              </div>
+            )) : <p className="muted">{activeProjects.length
+              ? "시간과 환경에 맞는 다음 단계가 없어요."
+              : "오늘 공부할 프로젝트를 선택해 주세요."}</p>}
+          </section>
           <section className="home-extras">
             <h2>나의 학습</h2>
             {personalStudy && (
@@ -1588,14 +1436,6 @@ export default function App() {
                 title="이어서 공부하기"
                 value={resume.chunk.title}
                 onClick={() => start(resume)}
-              />
-            )}
-            {primary && (
-              <SettingsRow
-                icon={BookOpen}
-                title="진행 중인 프로젝트"
-                value={primary.title}
-                onClick={() => openProject(primary.id)}
               />
             )}
             <SettingsRow
@@ -2061,15 +1901,6 @@ export default function App() {
                 <p>
                   {certification.tasks.map(([, title]) => title).join(" · ")}
                 </p>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    const project = examProject(state.profile);
-                    if (project) openProject(project.id);
-                  }}
-                >
-                  시험 유형 연습 시작
-                </Button>
               </div>
             )}
             <Button variant="outline" onClick={() => beginOnboarding()}>
@@ -2114,9 +1945,9 @@ export default function App() {
               <h2>나의 자료</h2>
               {link("자료 추가", () => go("upload"))}
             </div>
-            {state.custom.length ? (
+            {materials.length ? (
               <div className="grid-two">
-                {state.custom.map((p) => card(p, true, "curriculum"))}
+                {materials.map((p) => card(p, true, "curriculum"))}
               </div>
             ) : (
               <p>추가한 자료가 여기에 표시돼요.</p>
@@ -2156,35 +1987,12 @@ export default function App() {
             {progress(projectProgress(detail, state))}
             <small>{projectProgress(detail, state)}% 완료</small>
             <div className="button-row">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  addProject(detail);
-                  setMessage("커리큘럼에 추가했어요.");
-                }}
-              >
-                {state.active.includes(detail.id)
-                  ? "커리큘럼에 추가됨"
-                  : "커리큘럼에 추가"}
+              <Button variant="outline" aria-pressed={todayIds.includes(detail.id)} onClick={() => toggleToday(detail)}>
+                {todayIds.includes(detail.id) ? "오늘의 프로젝트 선택됨" : "오늘의 프로젝트 선택"}
               </Button>
               {projectOrigin === "library" && (
                 <Button variant="ghost" onClick={() => go("library")}>
                   라이브러리로 돌아가기
-                </Button>
-              )}
-              {activeProjects.some((p) => p.id === detail.id) && (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setState((s) => ({
-                      ...s,
-                      active: s.active.filter((id) => id !== detail.id),
-                      excluded: [...(s.excluded ?? []), detail.id],
-                    }));
-                    go(projectOrigin);
-                  }}
-                >
-                  커리큘럼에서 제거
                 </Button>
               )}
             </div>
@@ -2193,7 +2001,7 @@ export default function App() {
             <h2>학습 순서와 연결</h2>
           </div>
           <div className="stack">
-            {detail.chunks.map((c) => {
+            {detail.chunks.map((c, index) => {
               const done = sessions.some((s) => s.id === c.id);
               const blocked = c.requires.some(
                 (id) => !sessions.some((s) => s.id === id),
@@ -2201,10 +2009,11 @@ export default function App() {
               return (
                 <article key={c.id} className="card list-row">
                   <div className="tile-icon">
-                    {done ? <CircleCheck size={20} /> : <BookOpen size={20} />}
+                    {done ? <CircleCheck size={20} /> : String(index + 1).padStart(2, "0")}
                   </div>
                   <div>
                     <h3>{c.title}</h3>
+                    <p>{c.activities[0]?.note}</p>
                     <p>
                       {c.skill} · {c.minutes}분 ·{" "}
                       {blocked
@@ -2251,7 +2060,31 @@ export default function App() {
           )}
         </>
       )}
-      {page === "learn" && target && activity && (
+      {page === "learn" && target?.project.material && activity && (
+        <section className="card stack">
+          {heading(target.chunk.title, target.project.title + " · " + target.chunk.minutes + "분")}
+          <p>{activity.note}</p>
+          {target.chunk.minutes === 2 && target.project.chunks.some((step) => step.id === target.chunk.id && step.minutes > 2) && (
+            <p className="muted">2분 동안 짧은 구간이나 예시 하나에 집중하세요.</p>
+          )}
+          {target.project.url && (
+            <a className="secondary" href={target.project.url} target="_blank" rel="noreferrer">
+              원문 열기 <ExternalLink size={15} />
+            </a>
+          )}
+          {target.project.material.text && (
+            <details open>
+              <summary>원문 읽기</summary>
+              <div className="material-original">{target.project.material.text}</div>
+            </details>
+          )}
+          <div className="button-row">
+            <Button onClick={finish}>이 단계 완료</Button>
+            <Button variant="ghost" onClick={() => pause(true)}>나중에 이어서 하기</Button>
+          </div>
+        </section>
+      )}
+      {page === "learn" && target && !target.project.material && activity && (
         <>
           <LearningSessionHeader
             position={position}
@@ -2715,12 +2548,13 @@ export default function App() {
                 "드라마",
                 "영화",
                 "팟캐스트",
-                "인터뷰",
-                "문학",
-                "유튜브",
-                "문법",
-                "어휘",
-                "회화",
+                "뉴스 영상",
+                "영상",
+                "문법교재",
+                "단어장",
+                "시험대비 교재",
+                "교재",
+                "텍스트",
               ],
               [type],
               setType,
@@ -2958,11 +2792,11 @@ export default function App() {
         <section className="card narrow">
           {heading(
             "공부하고 싶은 자료가 있나요?",
-            "자료를 자투리 시간에 공부할 수 있도록 나눠드려요.",
+            "원문으로 공부할 순서와 시간을 정해요.",
           )}
           <div className="upload-modes">
             {[
-              [ExternalLink, "뉴스 URL", "링크 입력"],
+              [ExternalLink, "링크 URL", "링크 입력"],
               [BookOpen, "텍스트", "텍스트 붙여넣기"],
               [Upload, "파일", "파일 업로드"],
               [BookOpen, "교재", "내 교재 입력"],
@@ -2973,7 +2807,7 @@ export default function App() {
                   key={String(value)}
                   aria-pressed={
                     mode === value ||
-                    (value === "뉴스 URL" && mode.includes("URL"))
+                    (value === "링크 URL" && mode.includes("URL"))
                   }
                   onClick={() => setMode(String(value))}
                 >
@@ -2983,203 +2817,78 @@ export default function App() {
               );
             })}
           </div>
-          {mode === "교재" ? (
-            <form className="stack" onSubmit={saveTextbook}>
+          <div className="stack">
+            <label>
+              자료 제목
+              <input value={materialTitle} onChange={(e) => setMaterialTitle(e.target.value)} maxLength={180} placeholder="선택 입력" />
+            </label>
+            {mode.includes("URL") && (
               <label>
-                교재 이름
-                <input name="textbook" required maxLength={140} />
+                원문 링크
+                <input type="url" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} maxLength={1800} placeholder="https://…" />
               </label>
-              <Button type="submit">내 교재 저장</Button>
-            </form>
-          ) : (
-            <>
-              {mode.includes("URL") &&
-                chips(["뉴스 URL", "유튜브 URL"], [mode], setMode)}
-              {busy && (
-                <p className="notice" role="status">
-                  <Sparkles size={17} /> 자료를 작은 학습 단위로 나누고 있어요.
-                </p>
-              )}
-              <div className="stack">
-                <label>
-                  자료 제목
-                  <input
-                    value={materialTitle}
-                    onChange={(e) => setMaterialTitle(e.target.value)}
-                    placeholder="선택 입력"
-                  />
-                </label>
-                {mode.includes("URL") && (
-                  <label>
-                    출처 URL
-                    <input
-                      type="url"
-                      value={sourceUrl}
-                      onChange={(e) => setSourceUrl(e.target.value)}
-                      placeholder="https://…"
-                    />
-                    <small>
-                      본문이나 자막을 아래에 붙여 넣으면 원문 링크도 함께
-                      보관해요.
-                    </small>
-                  </label>
-                )}
-                {mode === "파일" && (
-                  <label className="upload">
-                    <Upload size={22} /> PDF, TXT, SRT, VTT
-                    <input
-                      type="file"
-                      accept=".pdf,.txt,.srt,.vtt"
-                      onChange={(e) => void readFile(e.target.files?.[0])}
-                    />
-                  </label>
-                )}
-                <label>
-                  본문 또는 자막
-                  <textarea
-                    rows={8}
-                    maxLength={16000}
-                    value={material}
-                    placeholder="학습에 사용할 수 있는 원문을 붙여 넣으세요."
-                    onChange={(e) => setMaterial(e.target.value)}
-                  />
-                </label>
-                <details>
-                  <summary>한국어 번역 함께 입력</summary>
-                  <label>
-                    문장별 한국어 번역 (선택)
-                    <textarea
-                      rows={3}
-                      maxLength={16000}
-                      value={materialTranslations}
-                      onChange={(e) => setMaterialTranslations(e.target.value)}
-                      placeholder="원문의 문장 순서에 맞춰 한 줄씩 입력해 주세요."
-                    />
-                  </label>
-                </details>
-                <div className="button-row">
-                  <Button disabled={busy} onClick={() => void analyze()}>
-                    <Sparkles size={17} />
-                    {busy ? "자료 처리 중…" : "자료 분석 및 학습 나누기"}
-                  </Button>
-                  {mode.includes("URL") && (
-                    <Button
-                      variant="outline"
-                      disabled={!sourceUrl.trim()}
-                      onClick={() => {
-                        try {
-                          const url = new URL(sourceUrl);
-                          if (!["http:", "https:"].includes(url.protocol))
-                            throw Error();
-                          const p = buildProject(
-                            crypto.randomUUID(),
-                            materialTitle || url.hostname,
-                            "나의 자료",
-                            "나의 자료",
-                            lang,
-                            state.profile.level,
-                            "",
-                            "사용자가 제공한 링크",
-                            url.href,
-                          );
-                          setState((s) =>
-                            event(
-                              {
-                                ...s,
-                                custom: [...s.custom, p],
-                                active: [...s.active, p.id],
-                              },
-                              "custom_content_uploaded",
-                              { type: "link" },
-                            ),
-                          );
-                          openProject(p.id, "library");
-                        } catch {
-                          setMessage(
-                            "올바른 http 또는 https 주소를 입력해 주세요.",
-                          );
-                        }
-                      }}
-                    >
-                      링크만 저장
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
+            )}
+            {mode === "파일" && (
+              <label className="upload">
+                <Upload size={22} /> PDF, TXT, SRT, VTT
+                <input type="file" accept=".pdf,.txt,.srt,.vtt" onChange={(e) => void readFile(e.target.files?.[0])} />
+              </label>
+            )}
+            {mode !== "교재" && (
+              <label>
+                본문 또는 자막 {mode.includes("URL") ? "(선택)" : ""}
+                <textarea rows={8} maxLength={16000} value={material} onChange={(e) => setMaterial(e.target.value)} />
+              </label>
+            )}
+            <label>
+              자료 카테고리
+              <select value={materialCategory} onChange={(e) => setMaterialCategory(e.target.value as MaterialCategory | "")}>
+                <option value="">자동 분류</option>
+                {Object.keys(materialSteps).map((category) => <option key={category}>{category}</option>)}
+              </select>
+            </label>
+            <Button disabled={busy} onClick={() => void analyze()}>
+              {busy ? "학습 순서 준비 중…" : "학습 순서 만들기"}
+            </Button>
+          </div>
         </section>
       )}
       {page === "analysis" && analysis && (
         <>
-          {heading("자료 분석 결과", analysis.origin)}
+          {heading(analysis.title, analysis.type + " · " + languages[analysis.lang] + " · " + minutesFor(analysis) + "분")}
           <section className="card stack">
-            <div>
-              <span className="pill">
-                {analysis.project.level} · {languages[analysis.project.lang]} ·{" "}
-                {minutesFor(analysis.project)}분
-              </span>
-              <h2>{analysis.project.title}</h2>
-              <p>{analysis.summary}</p>
-            </div>
-            <div className="soft">
-              <strong>주요 표현</strong>
-              <p>{analysis.terms.join(" · ") || "원문에서 직접 찾아보세요."}</p>
-              {analysis.grammar.length > 0 && (
-                <p>주요 문법 · {analysis.grammar.join(" · ")}</p>
-              )}
-            </div>
-            <p>
-              학습 영역 ·{" "}
-              {[...new Set(analysis.project.chunks.map((c) => c.skill))].join(
-                " · ",
-              )}
-            </p>
-            <div className="analysis-units">
-              <h2>작은 학습 단위 {analysis.project.chunks.length}개</h2>
-              {analysis.project.chunks.slice(0, 6).map((c) => (
-                <div className="between divided" key={c.id}>
-                  <strong>
-                    <BookOpen size={16} /> {c.title}
-                  </strong>
-                  <small>
-                    {c.skill} · {c.minutes}분
-                  </small>
-                </div>
+            <h2>학습 순서</h2>
+            {analysis.material?.origin === "standard" && <p className="muted">기본 학습 순서 · 카테고리를 바꾸려면 자료 입력으로 돌아가세요.</p>}
+            <ol className="material-steps">
+              {analysis.chunks.map((chunk, index) => (
+                <li key={chunk.id}>
+                  <span>{String(index + 1).padStart(2, "0")}</span>
+                  <div><h3>{chunk.title}</h3><p>{chunk.activities[0]?.note}</p></div>
+                  <small className="pill">{chunk.minutes}분</small>
+                </li>
               ))}
-              {analysis.project.chunks.length > 6 && (
-                <details>
-                  <summary>나머지 학습 보기</summary>
-                  {analysis.project.chunks.slice(6).map((c) => (
-                    <div className="between divided" key={c.id}>
-                      <strong>
-                        <BookOpen size={16} /> {c.title}
-                      </strong>
-                      <small>
-                        {c.skill} · {c.minutes}분
-                      </small>
-                    </div>
-                  ))}
-                </details>
-              )}
+            </ol>
+            <div className="button-row">
+              <Button onClick={() => {
+                const today = dateKey(Date.now());
+                setState((s) => {
+                  if (s.custom.some((p) => p.id === analysis.id)) return s;
+                  const ids = s.todayProjects?.day === today ? s.todayProjects.ids : [];
+                  return {
+                    ...s,
+                    custom: [...s.custom, analysis],
+                    todayProjects: { day: today, ids: [...ids, analysis.id] },
+                  };
+                });
+                setAnalysis(null);
+                setMaterial("");
+                setMaterialTitle("");
+                setSourceUrl("");
+                setMaterialCategory("");
+                openProject(analysis.id, "library");
+              }}>오늘의 프로젝트에 추가</Button>
+              <Button variant="ghost" onClick={() => go("upload")}>자료 입력으로 돌아가기</Button>
             </div>
-            <Button
-              onClick={() => {
-                const p = analysis.project;
-                setState((s) => ({
-                  ...s,
-                  custom: s.custom.some((x) => x.id === p.id)
-                    ? s.custom
-                    : [...s.custom, p],
-                  active: s.active.includes(p.id)
-                    ? s.active
-                    : [...s.active, p.id],
-                }));
-                openProject(p.id, "library");
-              }}
-            >
-              내 커리큘럼에 추가
-            </Button>
           </section>
         </>
       )}
@@ -3192,7 +2901,7 @@ export default function App() {
               ["완료한 학습", sessions.length + "개"],
               [
                 "완료 프로젝트",
-                [...catalog, ...state.custom].filter(
+                materials.filter(
                   (p) => projectProgress(p, state) === 100,
                 ).length + "개",
               ],
@@ -3521,7 +3230,7 @@ export default function App() {
                 Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
               const minutes =
                 (toMinutes(s.end) - toMinutes(s.start) + 1440) % 1440;
-              const pick = recommend(state, minutes, s.environment)[0];
+              const pick = todayRecommendations(all, state, minutes, s.environment, day)[0];
               return (
                 <article className="card stack" key={s.id}>
                   <div className="between">
