@@ -61,6 +61,7 @@ export type Profile = {
   level: string;
   goals: string[];
   examLevel?: string;
+  targetLevel?: string;
   topics: string[];
   method: string;
   daily: number;
