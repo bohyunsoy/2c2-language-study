@@ -2,6 +2,7 @@ import {
   difficultyFor,
   examBlueprint,
   jlptExamples,
+  hskExamples,
   practiceLevel,
 } from "./exams";
 import {
@@ -21,7 +22,7 @@ export type StudyPlan = {
   paceKey: string;
 };
 
-const banks: Record<Exclude<Lang, "ja">, [string, string][]> = {
+const banks: Record<Exclude<Lang, "ja" | "zh">, [string, string][]> = {
   en: [
     ["I live near the station.", "저는 역 근처에 삽니다."],
     [
@@ -104,7 +105,7 @@ export function planStudy(
   const paceKey = [
     profile.lang,
     profile.level,
-    examBlueprint(profile)?.level ?? "",
+    profile.lang === "zh" ? level : (examBlueprint(profile)?.level ?? ""),
     chunk.skill,
   ].join(":");
   const recent = sessions
@@ -154,7 +155,9 @@ export function demoActivities(
   const sample =
     profile.lang === "ja"
       ? jlptExamples[plan.practiceLevel]
-      : banks[profile.lang][
+      : profile.lang === "zh"
+        ? hskExamples[plan.practiceLevel]
+        : banks[profile.lang][
           ["A1", "A2", "B1", "B2", "C1", "C2"].indexOf(plan.practiceLevel)
         ];
   const [text, translation] = sample;
