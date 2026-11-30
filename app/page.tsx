@@ -8,7 +8,7 @@ import {
   SettingsRow,
   TimeOptionCard,
 } from "../components/study-ui";
-import { normalizeProfile, targetLevelFor, targetLevels } from "../lib/exams";
+import { hskLevels, normalizeProfile, targetLevelFor, targetLevels } from "../lib/exams";
 import type { StudyPlan } from "../lib/adaptive-study";
 import { materialProject, materialSteps, standardPlan, todayRecommendations, type MaterialCategory, type MaterialPlan } from "../lib/material-plan";
 import { Button } from "../components/ui/button";
@@ -44,6 +44,7 @@ import type { Session as AuthSession } from "@supabase/supabase-js";
 import {
   activityTranslation,
   complete,
+  defaultLevelFor,
   defaultProfile,
   environments,
   frenchWords,
@@ -99,18 +100,20 @@ const titles: Record<string, string> = Object.fromEntries(
     ["analysis", "자료 분석 결과"],
   ].map(([key, value]) => [key, value]),
 );
-const locales = { fr: "fr-FR", en: "en-GB", ja: "ja-JP", es: "es-ES" };
+const locales = { fr: "fr-FR", en: "en-GB", ja: "ja-JP", es: "es-ES", zh: "zh-CN" };
 const greeting = {
   fr: "Bonjour!",
   en: "Hello!",
   ja: "こんにちは！",
   es: "¡Hola!",
+  zh: "你好！",
 };
 const languageLabels = {
   fr: "FRANÇAIS",
   en: "ENGLISH",
   ja: "日本語",
   es: "ESPAÑOL",
+  zh: "中文",
 };
 const timestamp = () => Date.now();
 const sessionMinutes = (session: Session) =>
@@ -829,7 +832,7 @@ export default function App() {
         lang: language,
         goals: [],
         topics: [],
-        level: language === "ja" ? "N5" : defaultProfile.level,
+        level: defaultLevelFor(language),
       },
     );
   }
@@ -936,7 +939,7 @@ export default function App() {
         id: crypto.randomUUID(),
         title: label || plan.title || url?.hostname || material.trim().split("\n")[0].slice(0, 60),
         lang,
-        level: state.profile.level,
+        level: lang === "zh" ? targetLevelFor(state.profile) : state.profile.level,
         text: mode === "교재" ? "" : material,
         url: url?.href,
       }, plan));
@@ -1817,6 +1820,7 @@ export default function App() {
                       "N3",
                       "N2",
                       "N1",
+                      ...hskLevels,
                     ].map((x) => (
                       <option key={x}>{x}</option>
                     ))}

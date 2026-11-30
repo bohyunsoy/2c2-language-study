@@ -2,7 +2,8 @@ import type { StudyPlan } from "./adaptive-study";
 import {
   examBlueprint,
   jlptExamples,
-  jlptLevels,
+  hskExamples,
+  targetLevels,
   normalizeProfile,
 } from "./exams";
 
@@ -11,6 +12,7 @@ export const languages = {
   en: "영어",
   ja: "일본어",
   es: "스페인어",
+  zh: "중국어",
 } as const;
 export type Lang = keyof typeof languages;
 export const skills = [
@@ -698,7 +700,9 @@ export function examProject(profile: Profile): Project | null {
   const sample: [string, string, string] =
     profile.lang === "ja"
       ? jlptExamples[exam.level]
-      : profile.lang === "fr"
+      : profile.lang === "zh"
+        ? hskExamples[exam.level]
+        : profile.lang === "fr"
         ? ["Je l’ai laissé au café hier.", "어제 카페에 두고 왔어요.", "café"]
         : profile.lang === "en"
           ? [
@@ -769,7 +773,7 @@ export function examProject(profile: Profile): Project | null {
           : {};
   return {
     id,
-    title: exam.name + " " + exam.level + " 준비",
+    title: (profile.lang === "zh" ? exam.level : exam.name + " " + exam.level) + " 준비",
     lang: profile.lang,
     level: exam.level,
     type: "자격증",
@@ -877,7 +881,6 @@ export function projectProgress(project: Project, state: State) {
       )
     : 0;
 }
-const levels = ["완전 초보", "A1", "A2", "B1", "B2", "C1", "C2"];
 export function recommend(state: State, minutes: number, environment: number) {
   const done = new Set(state.completed.map((s) => s.id));
   const recent = state.completed.filter(
@@ -910,8 +913,7 @@ export function recommend(state: State, minutes: number, environment: number) {
             chunk.requires.every((id) => done.has(id)),
         )
         .map((chunk, index) => {
-          const scale =
-            state.profile.lang === "ja" ? ["완전 초보", ...jlptLevels] : levels;
+          const scale = ["완전 초보", ...targetLevels(state.profile.lang)];
           const levelDistance = Math.abs(
             Math.max(0, scale.indexOf(project.level)) -
               Math.max(0, scale.indexOf(state.profile.level)),
@@ -1028,6 +1030,10 @@ export function personalElapsed(study: PersonalStudy, now: number) {
   );
 }
 
+export function defaultLevelFor(lang: Lang) {
+  return lang === "ja" || lang === "zh" ? targetLevels(lang)[0] : defaultProfile.level;
+}
+
 export function switchStudyLanguage(state: State, lang: Lang): State {
   if (state.profile.lang === lang) return state;
   const saved = state.languageSettings?.[lang];
@@ -1037,7 +1043,7 @@ export function switchStudyLanguage(state: State, lang: Lang): State {
       saved?.profile ?? {
         ...defaultProfile,
         lang,
-        level: lang === "ja" ? "N5" : defaultProfile.level,
+        level: defaultLevelFor(lang),
       },
     ),
     environment: saved?.profile.environment ?? defaultProfile.environment,

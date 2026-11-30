@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { hskLevels, targetLevels } from "../lib/exams.ts";
 import { demoActivities, planStudy } from "../lib/adaptive-study.ts";
 import {
   catalog,
   defaultProfile,
   examProject,
+  initial,
+  switchStudyLanguage,
   type Profile,
   type Session,
 } from "../lib/learning.ts";
@@ -63,4 +66,20 @@ test("current JLPT level and target set a bridge level with exam exercises", () 
   assert.equal(activities.length, plan.activityCount);
   assert.equal(activities[0].audio, true);
   assert(activities[0].choices?.includes(activities[0].answer!));
+});
+
+test("Chinese goals use HSK levels in profile defaults and practice", () => {
+  const { profile } = switchStudyLanguage(initial, "zh");
+  assert.equal(profile.level, "HSK 1급");
+  assert.deepEqual(targetLevels("zh"), hskLevels);
+  assert.equal(hskLevels.length, 9);
+
+  const chunk = catalog[0].chunks[0];
+  for (const targetLevel of hskLevels) {
+    const chinese = { ...profile, targetLevel };
+    const plan = planStudy(chinese, chunk, 5, []);
+    assert.equal(plan.practiceLevel, targetLevel);
+    const activities = demoActivities(chinese, chunk, plan, "A1");
+    assert.ok(activities.some((activity) => /\p{Script=Han}/u.test(activity.text)));
+  }
 });

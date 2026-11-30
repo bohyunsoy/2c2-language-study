@@ -1,18 +1,22 @@
 import type { Lang, Profile, Skill } from "./learning";
 
 export const jlptLevels = ["N5", "N4", "N3", "N2", "N1"];
+export const hskLevels = Array.from({ length: 9 }, (_, index) => `HSK ${index + 1}급`);
 const cefr = ["A1", "A2", "B1", "B2", "C1", "C2"];
 export const certificationGoal = "자격증 취득";
 
 export const exams = {
   ja: { name: "JLPT", levels: jlptLevels },
+  zh: { name: "HSK", levels: hskLevels },
   en: { name: "Cambridge English", levels: ["A2", "B1", "B2", "C1", "C2"] },
   fr: { name: "DELF / DALF", levels: cefr },
   es: { name: "DELE", levels: cefr },
 } satisfies Record<Lang, { name: string; levels: string[] }>;
 
 export function targetLevels(lang: Lang) {
-  return lang === "ja" ? jlptLevels : cefr;
+  if (lang === "ja") return jlptLevels;
+  if (lang === "zh") return hskLevels;
+  return cefr;
 }
 
 export function levelOptions(lang: Lang) {
@@ -27,9 +31,10 @@ export function targetLevelFor(profile: Profile) {
 }
 
 export function normalizeProfile(profile: Profile): Profile {
-  if (profile.lang !== "ja" || levelOptions("ja").includes(profile.level))
-    return profile;
-  // CEFR and JLPT measure different skills; require the learner to choose a JLPT level.
+  if (
+    (profile.lang !== "ja" && profile.lang !== "zh") ||
+    levelOptions(profile.lang).includes(profile.level)
+  ) return profile;
   return { ...profile, level: "잘 모르겠어요" };
 }
 
@@ -102,8 +107,21 @@ export const jlptExamples: Record<string, [string, string, string]> = {
   ],
 };
 
+export const hskExamples: Record<string, [string, string, string]> = {
+  "HSK 1급": ["我叫小明。", "제 이름은 샤오밍입니다.", "叫"],
+  "HSK 2급": ["今天下雨了，我们坐车去吧。", "오늘 비가 오니 차를 타고 갑시다.", "坐车"],
+  "HSK 3급": ["虽然离家不远，我还是每天坐地铁上班。", "집에서 멀지 않지만 매일 지하철로 출근합니다.", "地铁"],
+  "HSK 4급": ["为了节省时间，他决定提前在网上买票。", "시간을 아끼기 위해 그는 미리 온라인으로 표를 사기로 했습니다.", "提前"],
+  "HSK 5급": ["这项调查表明，交通方式的选择与城市布局密切相关。", "이 조사는 교통수단 선택이 도시 구조와 밀접한 관련이 있음을 보여줍니다.", "布局"],
+  "HSK 6급": ["尽管方案尚有争议，双方仍同意先进行小规模试点。", "계획에 여전히 논란이 있지만 양측은 우선 소규모 시범 사업을 진행하기로 했습니다.", "试点"],
+  "HSK 7급": ["研究者试图厘清制度变迁与社会观念相互作用的机制。", "연구자들은 제도 변화와 사회적 관념이 상호작용하는 기제를 규명하려 합니다.", "厘清"],
+  "HSK 8급": ["若忽视地方实践中的差异，统一的评估框架就可能掩盖政策的实际成效。", "현지 실천의 차이를 무시하면 통일된 평가 체계가 정책의 실제 성과를 가릴 수 있습니다.", "掩盖"],
+  "HSK 9급": ["这种看似中立的叙述预设了单一的价值尺度，从而消解了历史经验的多重解释空间。", "겉보기에 중립적인 이 서술은 단일한 가치 척도를 전제함으로써 역사적 경험을 다양하게 해석할 여지를 없앱니다.", "预设"],
+};
+
 export const examReferences = {
   ja: "https://www.jlpt.jp/e/about/levelsummary.html",
+  zh: "https://www.chinesetest.cn/",
   fr: "https://www.france-education-international.fr/diplome/delf-tout-public",
   en: "https://www.cambridgeenglish.org/exams-and-tests/qualifications/",
   es: "https://examenes.cervantes.es/es/dele/que-es",
@@ -123,7 +141,7 @@ const difficultyNotes: Record<string, string> = {
   N1: "논리적·추상적 글, 함축과 복잡한 담화의 이해",
 };
 
-const examDifficulty: Record<Exclude<Lang, "ja">, Record<string, string>> = {
+const examDifficulty: Partial<Record<Lang, Record<string, string>>> = {
   en: {
     A2: "A2 Key · 생활 표지와 공지, 짧은 메시지와 기본 대화",
     B1: "B1 Preliminary · 일상 글의 요지와 세부 정보, 이메일과 연결된 발화",
@@ -151,14 +169,15 @@ const examDifficulty: Record<Exclude<Lang, "ja">, Record<string, string>> = {
 
 export function difficultyFor(level: string, lang?: Lang) {
   return (
-    (lang && lang !== "ja" ? examDifficulty[lang][level] : undefined) ??
+    (lang ? examDifficulty[lang]?.[level] : undefined) ??
     difficultyNotes[level] ??
     "기초 표현을 이해하고 짧은 문장을 구성하기"
   );
 }
 
 export function practiceLevel(profile: Profile) {
-  const levels = profile.lang === "ja" ? jlptLevels : cefr;
+  const levels = targetLevels(profile.lang);
+  if (profile.lang === "zh") return targetLevelFor(profile);
   const current = Math.max(0, levels.indexOf(profile.level));
   const target = levels.indexOf(examBlueprint(profile)?.level ?? "");
   return levels[target < 0 ? current : Math.min(current + 1, target)];
